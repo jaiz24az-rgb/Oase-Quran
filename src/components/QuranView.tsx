@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { BookOpen, Search, Volume2, Volume1, VolumeX, Pause, Play, Square, Bookmark, BookmarkCheck, Sparkles, SlidersHorizontal, Info, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, X, Eye, EyeOff, Layers, Brain, ArrowRight, Maximize2, Minimize2, HeartPulse } from 'lucide-react';
+import { BookOpen, Search, Volume2, Volume1, VolumeX, Pause, Play, Square, Bookmark, BookmarkCheck, Sparkles, SlidersHorizontal, Info, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, X, Eye, EyeOff, Layers, Brain, ArrowRight, Maximize2, Minimize2, HeartPulse, FileText } from 'lucide-react';
 import { SURAH_LIST, fetchSurahVerses, LOCAL_SURAHS_MAP } from '../data/quranData';
 import { QuranAyah, QuranSurah } from '../types';
 import { renderTajwidText, TAJWID_RULES } from '../utils/tajwidHighlighter';
@@ -7,14 +7,16 @@ import { SynchronizedArabicText } from './SynchronizedArabicText';
 import { QuranMappingView } from './QuranMappingView';
 import { QuranMemorizeSHQView } from './QuranMemorizeSHQView';
 import { QuranMedisView } from './QuranMedisView';
+import { KajianNotesView } from './KajianNotesView';
 import { getSurahWordTimings, WordTimingSegment } from '../utils/quranTimingService';
 
 interface QuranViewProps {
   initialSurahNumber?: number;
-  initialMode?: 'mushaf' | 'shq' | 'mapping' | 'medis';
+  initialMode?: 'mushaf' | 'shq' | 'mapping' | 'medis' | 'notes';
   onOpenQuranMapping?: (surahNumber: number) => void;
   onOpenQuranMemorize?: (surahNumber: number) => void;
   onOpenQuranMedis?: () => void;
+  onOpenQuranNotes?: (surahNumber: number, ayahNumber?: number) => void;
   isLandscapeFullscreen?: boolean;
   isFocusMode?: boolean;
   onToggleFocusMode?: () => void;
@@ -26,6 +28,7 @@ export const QuranView: React.FC<QuranViewProps> = ({
   onOpenQuranMapping,
   onOpenQuranMemorize,
   onOpenQuranMedis,
+  onOpenQuranNotes,
   isLandscapeFullscreen,
   isFocusMode,
   onToggleFocusMode,
@@ -55,7 +58,7 @@ export const QuranView: React.FC<QuranViewProps> = ({
   const isLandscapeCompact = isLandscapeFullscreen || internalCompactLandscape;
   const isLandscapeOrFocus = isLandscapeCompact || activeFocusMode;
 
-  const [viewMode, setViewMode] = useState<'mushaf' | 'shq' | 'mapping' | 'medis'>(initialMode);
+  const [viewMode, setViewMode] = useState<'mushaf' | 'shq' | 'mapping' | 'medis' | 'notes'>(initialMode);
   const [selectedSurah, setSelectedSurah] = useState<QuranSurah>(() => {
     if (initialSurahNumber) {
       return SURAH_LIST.find((s) => s.number === initialSurahNumber) || SURAH_LIST[0];
@@ -788,7 +791,24 @@ export const QuranView: React.FC<QuranViewProps> = ({
         />
       )}
 
-      {/* Mode 3: Mushaf & Terjemahan */}
+      {/* Mode 4: Catatan Pengajian & Audio Note Terpadu */}
+      {viewMode === 'notes' && (
+        <KajianNotesView
+          initialSurahNumber={selectedSurah.number}
+          onNavigateToQuran={(surahNum, ayahNum) => {
+            const s = SURAH_LIST.find((item) => item.number === surahNum);
+            if (s) setSelectedSurah(s);
+            setViewMode('mushaf');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onClose={() => {
+            setViewMode('mushaf');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+        />
+      )}
+
+      {/* Mode 5: Mushaf & Terjemahan */}
       {viewMode === 'mushaf' && (
         <>
           {/* Quran Header Toolbar (Hidden in compact landscape / focus mode to maximize reading space) */}
@@ -849,6 +869,23 @@ export const QuranView: React.FC<QuranViewProps> = ({
           >
             <Brain className="w-3.5 h-3.5 text-slate-950" />
             <span>Hafal (SHQ)</span>
+          </button>
+
+          {/* Open Catatan Pengajian & Audio Note for this Surah */}
+          <button
+            id="quran-toolbar-btn-notes"
+            onClick={() => {
+              if (onOpenQuranNotes) {
+                onOpenQuranNotes(selectedSurah.number);
+              } else {
+                setViewMode('notes');
+              }
+            }}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+            title="Catat tafsir & rekam audio pengajian untuk mengurai surah ini"
+          >
+            <FileText className="w-3.5 h-3.5 text-indigo-200" />
+            <span>Catatan Pengajian</span>
           </button>
 
           {/* Tajwid Color Toggle */}
@@ -1264,6 +1301,21 @@ export const QuranView: React.FC<QuranViewProps> = ({
                           title="Tandai sebagai terakhir dibaca"
                         >
                           <Bookmark className="w-3.5 h-3.5" />
+                        </button>
+
+                        <button
+                          onClick={() => {
+                            if (onOpenQuranNotes) {
+                              onOpenQuranNotes(selectedSurah.number, ayah.numberInSurah);
+                            } else {
+                              setViewMode('notes');
+                            }
+                          }}
+                          className={`rounded-lg border text-xs cursor-pointer transition-colors flex items-center gap-1 ${isLandscapeCompact ? 'p-1' : 'p-1.5'} bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100 dark:hover:bg-indigo-900/80`}
+                          title="Tulis catatan pengajian atau tadabbur untuk ayat ini"
+                        >
+                          <FileText className="w-3.5 h-3.5" />
+                          <span className="hidden sm:inline text-[11px] font-semibold">Catat</span>
                         </button>
                       </div>
                     </div>

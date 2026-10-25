@@ -15,6 +15,7 @@ import {
   HeartPulse,
   FileDown,
   Download,
+  FileText,
 } from 'lucide-react';
 import { HijriDateInfo, getKhgtHijriDate } from '../utils/khgtCalendar';
 import { LocationConfig, AppTab } from '../types';
@@ -207,10 +208,10 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           </div>
 
-          {/* TAB 2: Al-Qur'an Indonesia (Berkumpul: Mushaf, Hafal SHQ, Quran Mapping, Quran Medis) */}
+          {/* TAB 2: Al-Qur'an Indonesia (Berkumpul: Mushaf, Hafal SHQ, Quran Mapping, Quran Medis, Catatan Kajian) */}
           <div
             className={`flex items-center rounded-lg transition-all ${
-              activeTab === 'quran' || activeTab === 'quran-memorize-shq' || activeTab === 'quran-mapping' || activeTab === 'quran-medis'
+              activeTab === 'quran' || activeTab === 'quran-memorize-shq' || activeTab === 'quran-mapping' || activeTab === 'quran-medis' || activeTab === 'quran-notes'
                 ? 'bg-emerald-600 text-white shadow-xs'
                 : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
@@ -231,7 +232,7 @@ export const Header: React.FC<HeaderProps> = ({
               className={`mr-1 px-2 py-1 rounded-md text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer ${
                 activeTab === 'quran-mapping'
                   ? 'bg-teal-400 text-slate-900 shadow-xs ring-1 ring-white/50'
-                  : activeTab === 'quran' || activeTab === 'quran-memorize-shq' || activeTab === 'quran-medis'
+                  : activeTab === 'quran' || activeTab === 'quran-memorize-shq' || activeTab === 'quran-medis' || activeTab === 'quran-notes'
                   ? 'bg-emerald-700 hover:bg-emerald-800 text-teal-200 hover:text-white'
                   : 'bg-emerald-50 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 border border-emerald-200 dark:border-emerald-800'
               }`}
@@ -248,7 +249,7 @@ export const Header: React.FC<HeaderProps> = ({
               className={`mr-1 px-2 py-1 rounded-md text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer ${
                 activeTab === 'quran-medis'
                   ? 'bg-rose-400 text-slate-900 shadow-xs ring-1 ring-white/50'
-                  : activeTab === 'quran' || activeTab === 'quran-memorize-shq' || activeTab === 'quran-mapping'
+                  : activeTab === 'quran' || activeTab === 'quran-memorize-shq' || activeTab === 'quran-mapping' || activeTab === 'quran-notes'
                   ? 'bg-emerald-700 hover:bg-emerald-800 text-rose-200 hover:text-white'
                   : 'bg-rose-50 dark:bg-rose-950/70 text-rose-800 dark:text-rose-300 hover:bg-rose-100 border border-rose-200 dark:border-rose-800'
               }`}
@@ -256,6 +257,23 @@ export const Header: React.FC<HeaderProps> = ({
             >
               <HeartPulse className="w-3.5 h-3.5 text-rose-300" />
               <span className="hidden lg:inline">Medis</span>
+            </button>
+
+            {/* Small 1-Tap Catatan Pengajian Icon Button right beside Medis */}
+            <button
+              id="nav-subtab-notes"
+              onClick={() => setActiveTab('quran-notes')}
+              className={`mr-1 px-2 py-1 rounded-md text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer ${
+                activeTab === 'quran-notes'
+                  ? 'bg-indigo-400 text-slate-900 shadow-xs ring-1 ring-white/50'
+                  : activeTab === 'quran' || activeTab === 'quran-memorize-shq' || activeTab === 'quran-mapping' || activeTab === 'quran-medis'
+                  ? 'bg-emerald-700 hover:bg-emerald-800 text-indigo-200 hover:text-white'
+                  : 'bg-indigo-50 dark:bg-indigo-950/70 text-indigo-800 dark:text-indigo-300 hover:bg-indigo-100 border border-indigo-200 dark:border-indigo-800'
+              }`}
+              title="Catatan Pengajian & Audio Note Al-Qur'an"
+            >
+              <FileText className="w-3.5 h-3.5 text-indigo-300" />
+              <span className="hidden lg:inline">Catatan</span>
             </button>
           </div>
 

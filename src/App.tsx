@@ -7,6 +7,7 @@ import { TarjihPrayersView } from './components/TarjihPrayersView';
 import { DzikirDoaView } from './components/DzikirDoaView';
 import { MemorizeView } from './components/MemorizeView';
 import { QuranView } from './components/QuranView';
+import { KajianNotesView } from './components/KajianNotesView';
 import { KhgtCalendarView } from './components/KhgtCalendarView';
 import { LocationModal } from './components/LocationModal';
 import { SettingsModal } from './components/SettingsModal';
@@ -197,9 +198,11 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // Cross navigation between Quran reader & Quran mapping
+  // Cross navigation between Quran reader & Quran mapping & Quran notes
   const [selectedSurahForQuran, setSelectedSurahForQuran] = useState<number>(1);
   const [selectedSurahForMapping, setSelectedSurahForMapping] = useState<number>(1);
+  const [selectedSurahForNotes, setSelectedSurahForNotes] = useState<number>(1);
+  const [selectedAyahForNotes, setSelectedAyahForNotes] = useState<number | undefined>(undefined);
 
   // PWA install state for Desktop PC & HP
   const [isInstallModalOpen, setIsInstallModalOpen] = useState(false);
@@ -220,6 +223,13 @@ export default function App() {
   const handleOpenQuranMemorize = (surahNumber: number) => {
     setSelectedSurahForQuran(surahNumber);
     setActiveTab('quran-memorize-shq');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOpenQuranNotes = (surahNumber: number, ayahNumber?: number) => {
+    setSelectedSurahForNotes(surahNumber);
+    setSelectedAyahForNotes(ayahNumber);
+    setActiveTab('quran-notes');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -347,9 +357,22 @@ export default function App() {
               setActiveTab('quran-medis');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
+            onOpenQuranNotes={handleOpenQuranNotes}
             isLandscapeFullscreen={isLandscapeFullscreen}
             isFocusMode={isQuranFocusMode}
             onToggleFocusMode={() => setIsQuranFocusMode(!isQuranFocusMode)}
+          />
+        )}
+
+        {activeTab === 'quran-notes' && (
+          <KajianNotesView
+            initialSurahNumber={selectedSurahForNotes}
+            initialAyahNumber={selectedAyahForNotes}
+            onNavigateToQuran={(surahNumber, ayahNumber) => {
+              setSelectedSurahForQuran(surahNumber);
+              setActiveTab('quran');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
           />
         )}
 
@@ -400,7 +423,7 @@ export default function App() {
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
           className={`flex flex-col items-center justify-center py-1 px-2 rounded-xl text-[10px] font-bold transition-all cursor-pointer ${
-            activeTab === 'quran' || activeTab === 'quran-memorize-shq' || activeTab === 'quran-mapping' || activeTab === 'quran-medis'
+            activeTab === 'quran' || activeTab === 'quran-memorize-shq' || activeTab === 'quran-mapping' || activeTab === 'quran-medis' || activeTab === 'quran-notes'
               ? 'text-emerald-600 dark:text-emerald-400 font-extrabold'
               : 'text-slate-500 dark:text-slate-400'
           }`}

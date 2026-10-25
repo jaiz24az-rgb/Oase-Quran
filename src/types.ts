@@ -229,6 +229,54 @@ export interface QuranMedicalEntry {
   };
 }
 
+export interface AudioTimestampMarker {
+  id: string;
+  seconds: number;
+  formattedTime: string; // e.g. "04:15"
+  label: string;
+  ayahReference?: {
+    surahNumber: number;
+    ayahNumber: number;
+  };
+}
+
+export interface KajianNoteVerseReference {
+  surahNumber: number;
+  surahName: string;
+  ayahStart: number;
+  ayahEnd?: number;
+  noteSnippet?: string;
+}
+
+export interface KajianNote {
+  id: string;
+  title: string;
+  ustadz: string;
+  locationVenue?: string;
+  date: string;
+  time?: string;
+  category: 'tafsir' | 'tadabbur' | 'tematik' | 'fiqih' | 'akhlaq' | 'sirah';
+  categoryLabel: string;
+  summary: string;
+  content: string;
+  verseReferences: KajianNoteVerseReference[];
+  keyPoints: string[];
+  amalanPraktis: string[];
+  tags: string[];
+
+  // Audio Note Integration
+  hasAudio: boolean;
+  audioId?: string;
+  audioDurationSeconds?: number;
+  audioMimeType?: string;
+  audioDateRecorded?: string;
+  audioMarkers?: AudioTimestampMarker[];
+
+  isFavorite?: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export type AppTab =
   | 'prayer-times'
   | 'qibla'
@@ -239,5 +287,7 @@ export type AppTab =
   | 'quran-mapping'
   | 'quran-memorize-shq'
   | 'quran-medis'
+  | 'quran-notes'
   | 'khgt';
+
 
