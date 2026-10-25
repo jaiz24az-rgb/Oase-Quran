@@ -37,6 +37,7 @@ import { SURAH_LIST, fetchSurahVerses, LOCAL_SURAHS_MAP } from '../data/quranDat
 import { QuranAyah, QuranSurah } from '../types';
 import { renderTajwidText } from '../utils/tajwidHighlighter';
 import { SynchronizedArabicText } from './SynchronizedArabicText';
+import { SurahSearchSelect } from './SurahSearchSelect';
 import { getSurahWordTimings, WordTimingSegment } from '../utils/quranTimingService';
 
 interface QuranMemorizeSHQViewProps {
@@ -672,26 +673,22 @@ export const QuranMemorizeSHQView: React.FC<QuranMemorizeSHQViewProps> = ({
                 <ArrowRight className="w-4 h-4 ml-1" />
               </button>
 
-              {/* Surah Selector Quick Dropdown */}
-              <div className="flex items-center gap-2 pt-2 text-xs text-slate-500">
-                <span>Ingin surah lain?</span>
-                <select
-                  value={selectedSurah.number}
-                  onChange={(e) => {
-                    const found = SURAH_LIST.find((s) => s.number === Number(e.target.value));
-                    if (found) {
-                      setSelectedSurah(found);
-                      setPlan((prev) => ({ ...prev, targetSurahNumber: found.number }));
-                    }
-                  }}
-                  className="bg-slate-100 dark:bg-slate-700 text-slate-800 dark:text-slate-200 font-bold px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-600 cursor-pointer"
-                >
-                  {SURAH_LIST.map((s) => (
-                    <option key={s.number} value={s.number}>
-                      {s.number}. {s.englishName} ({s.numberOfAyahs} ayat)
-                    </option>
-                  ))}
-                </select>
+              {/* Surah Selector Quick Dropdown with Fast Type Search */}
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-2 text-xs text-slate-500">
+                <span className="shrink-0 font-medium">Ingin surah lain?</span>
+                <div className="min-w-[200px] max-w-xs">
+                  <SurahSearchSelect
+                    value={selectedSurah.number}
+                    onChange={(newNum) => {
+                      const found = SURAH_LIST.find((s) => s.number === newNum);
+                      if (found) {
+                        setSelectedSurah(found);
+                        setPlan((prev) => ({ ...prev, targetSurahNumber: found.number }));
+                      }
+                    }}
+                    size="sm"
+                  />
+                </div>
               </div>
             </div>
           )}
@@ -1330,27 +1327,19 @@ export const QuranMemorizeSHQView: React.FC<QuranMemorizeSHQViewProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {/* Target Surah */}
+            {/* Target Surah with Fast Search */}
             <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                Surah Target:
-              </label>
-              <select
+              <SurahSearchSelect
+                label="Surah Target (Ketik Cepat):"
                 value={selectedSurah.number}
-                onChange={(e) => {
-                  const s = SURAH_LIST.find((item) => item.number === Number(e.target.value));
+                onChange={(newNum) => {
+                  const s = SURAH_LIST.find((item) => item.number === newNum);
                   if (s) {
                     setSelectedSurah(s);
                     setPlan((prev) => ({ ...prev, targetSurahNumber: s.number }));
                   }
                 }}
-                className="w-full bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl p-2.5 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer"
-              >
-                {SURAH_LIST.map((s) => (
-                  <option key={s.number} value={s.number}>
-                    {s.number}. {s.englishName} ({s.numberOfAyahs} ayat)
-                  </option>
-                ))}
-              </select>
+              />
             </div>
 
             {/* Daily Pace Target */}

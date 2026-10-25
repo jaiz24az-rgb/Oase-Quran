@@ -46,6 +46,7 @@ import {
 import { useKajianAudioRecorder, formatAudioSeconds } from '../utils/useKajianAudioRecorder';
 import { KajianAudioPlayer } from './KajianAudioPlayer';
 import { KajianVerseAccordion } from './KajianVerseAccordion';
+import { SurahSearchSelect } from './SurahSearchSelect';
 
 interface KajianNotesViewProps {
   onNavigateToQuran: (surahNumber: number, ayahNumber: number) => void;
@@ -976,25 +977,16 @@ export const KajianNotesView: React.FC<KajianNotesViewProps> = ({
                 {/* Add new verse picker */}
                 <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end pt-2 border-t border-emerald-200/60 dark:border-emerald-800/60">
                   <div className="sm:col-span-5">
-                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-0.5">
-                      Pilih Surah
-                    </label>
-                    <select
+                    <SurahSearchSelect
+                      label="Pilih Surah (Ketik Cepat)"
                       value={newSurahNum}
-                      onChange={(e) => {
-                        const val = Number(e.target.value);
-                        setNewSurahNum(val);
+                      onChange={(surahNumber) => {
+                        setNewSurahNum(surahNumber);
                         setNewAyahStart(1);
                         setNewAyahEnd(1);
                       }}
-                      className="w-full px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-slate-100 focus:outline-hidden"
-                    >
-                      {SURAH_LIST.map((s) => (
-                        <option key={s.number} value={s.number}>
-                          {s.number}. {s.englishName} ({s.numberOfAyahs} Ayat)
-                        </option>
-                      ))}
-                    </select>
+                      size="sm"
+                    />
                   </div>
 
                   <div className="sm:col-span-2">
