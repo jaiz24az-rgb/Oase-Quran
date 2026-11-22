@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { BookOpen, Search, Volume2, Volume1, VolumeX, Pause, Play, Square, Bookmark, BookmarkCheck, Sparkles, SlidersHorizontal, Info, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, X, Eye, EyeOff, Layers, Brain, ArrowRight, Maximize2, Minimize2, HeartPulse, FileText, Hash, Repeat } from 'lucide-react';
+import { BookOpen, Search, Volume2, Volume1, VolumeX, Pause, Play, Square, Bookmark, BookmarkCheck, Sparkles, SlidersHorizontal, Info, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, X, Eye, EyeOff, Layers, Brain, ArrowRight, Maximize2, Minimize2, HeartPulse, FileText, Hash, Repeat, ListMusic } from 'lucide-react';
 import { SURAH_LIST, fetchSurahVerses, LOCAL_SURAHS_MAP } from '../data/quranData';
 import { QuranAyah, QuranSurah } from '../types';
 import { renderTajwidText, TAJWID_RULES } from '../utils/tajwidHighlighter';
@@ -9,7 +9,7 @@ import { QuranMemorizeSHQView } from './QuranMemorizeSHQView';
 import { QuranMedisView } from './QuranMedisView';
 import { KajianNotesView } from './KajianNotesView';
 import { AyahJumpModal } from './AyahJumpModal';
-import { QuranRepeatModal, QuranRepeatConfig } from './QuranRepeatModal';
+import { QuranRepeatModal, QuranRepeatConfig, RepeatTargetType } from './QuranRepeatModal';
 import { getSurahWordTimings, WordTimingSegment } from '../utils/quranTimingService';
 
 interface QuranViewProps {
@@ -75,6 +75,7 @@ export const QuranView: React.FC<QuranViewProps> = ({
   const [showSurahModal, setShowSurahModal] = useState<boolean>(false);
   const [showAyahJumpModal, setShowAyahJumpModal] = useState<boolean>(false);
   const [showRepeatModal, setShowRepeatModal] = useState<boolean>(false);
+  const [repeatModalInitialTab, setRepeatModalInitialTab] = useState<RepeatTargetType | undefined>(undefined);
   const [quickAyahInput, setQuickAyahInput] = useState<string>('');
   const [targetAyahFlash, setTargetAyahFlash] = useState<number | null>(null);
 
@@ -204,12 +205,15 @@ export const QuranView: React.FC<QuranViewProps> = ({
       surahNumber: initialSurahNumber || 1,
       startAyah: 1,
       endAyah: 7,
+      playlistItems: [],
     };
   });
   const [currentRepeatIteration, setCurrentRepeatIteration] = useState<number>(1);
+  const [currentPlaylistIndex, setCurrentPlaylistIndex] = useState<number>(0);
 
   const repeatConfigRef = useRef<QuranRepeatConfig>(repeatConfig);
   const currentRepeatIterationRef = useRef<number>(1);
+  const playlistIndexRef = useRef<number>(0);
   const versesRef = useRef<QuranAyah[]>(verses);
   const selectedSurahRef = useRef<QuranSurah>(selectedSurah);
   const pendingAutoPlayRef = useRef<{ surahNumber: number; ayahNumber: number } | null>(null);
@@ -403,7 +407,13 @@ export const QuranView: React.FC<QuranViewProps> = ({
   useEffect(() => {
     let isMounted = true;
     setIsLoadingVerses(true);
-    stopAudio();
+
+    const isAutoTransition = pendingAutoPlayRef.current?.surahNumber === selectedSurah.number;
+    if (isAutoTransition) {
+      pauseAudioForTransition();
+    } else {
+      stopAudio();
+    }
 
     // Fetch verses data
     fetchSurahVerses(selectedSurah.number).then((data) => {
@@ -417,8 +427,6 @@ export const QuranView: React.FC<QuranViewProps> = ({
           pendingAutoPlayRef.current = null;
           const clampedAyah = Math.max(1, Math.min(data.length || 1, pending.ayahNumber));
           const targetObj = data.find((v) => v.numberInSurah === clampedAyah);
-          currentRepeatIterationRef.current = 1;
-          setCurrentRepeatIteration(1);
           startAyahPlayback(clampedAyah, targetObj?.audioUrl);
           setTimeout(() => {
             performScrollToAyah(clampedAyah);
@@ -525,7 +533,17 @@ export const QuranView: React.FC<QuranViewProps> = ({
     const cfg = repeatConfigRef.current;
     let nextAyahToPreload: number | null = null;
 
-    if (cfg.targetType === 'ayah_range' && cfg.surahNumber === activeSurah.number) {
+    if (cfg.targetType === 'playlist' && cfg.playlistItems && cfg.playlistItems.length > 0) {
+      const idx = Math.min(playlistIndexRef.current, cfg.playlistItems.length - 1);
+      const item = cfg.playlistItems[idx];
+      if (item.surahNumber === activeSurah.number) {
+        const start = Math.max(1, Math.min(activeVerses.length, item.startAyah));
+        const end = Math.max(start, Math.min(activeVerses.length, item.endAyah));
+        if (currentAyahNum < end) {
+          nextAyahToPreload = currentAyahNum + 1;
+        }
+      }
+    } else if (cfg.targetType === 'ayah_range' && cfg.surahNumber === activeSurah.number) {
       const start = Math.max(1, Math.min(activeVerses.length, cfg.startAyah));
       const end = Math.max(start, Math.min(activeVerses.length, cfg.endAyah));
       if (currentAyahNum < end) {
@@ -581,7 +599,38 @@ export const QuranView: React.FC<QuranViewProps> = ({
     playCandidateForAyah(ayahNumber, 0);
   };
 
-  // Resilient Audio Controller: Supports full long surahs & custom repeats
+  // Advance playback to a specific playlist queue item (supports cross-surah transitions)
+  const startPlaylistAt = (index: number) => {
+    const cfg = repeatConfigRef.current;
+    const items = cfg.playlistItems || [];
+    if (items.length === 0) return;
+
+    const clampedIdx = Math.max(0, Math.min(items.length - 1, index));
+    const item = items[clampedIdx];
+    playlistIndexRef.current = clampedIdx;
+    setCurrentPlaylistIndex(clampedIdx);
+
+    const activeSurah = selectedSurahRef.current;
+    if (item.surahNumber !== activeSurah.number) {
+      const nextSurah = SURAH_LIST.find((s) => s.number === item.surahNumber);
+      if (nextSurah) {
+        getOrCreateAudio();
+        pendingAutoPlayRef.current = {
+          surahNumber: nextSurah.number,
+          ayahNumber: item.startAyah,
+        };
+        setSelectedSurah(nextSurah);
+      }
+    } else {
+      const activeVerses = versesRef.current;
+      const clampedAyah = Math.max(1, Math.min(activeVerses.length || 1, item.startAyah));
+      const targetObj = activeVerses.find((v) => v.numberInSurah === clampedAyah);
+      startAyahPlayback(clampedAyah, targetObj?.audioUrl);
+      performScrollToAyah(clampedAyah);
+    }
+  };
+
+  // Resilient Audio Controller: Supports full long surahs, playlists & custom repeats
   const handlePlayAyahAudio = (ayahNumber: number, audioUrl?: string) => {
     if (currentPlayingAyah === ayahNumber && isPlayingAudio) {
       stopAudio();
@@ -598,8 +647,15 @@ export const QuranView: React.FC<QuranViewProps> = ({
     repeatConfigRef.current = newConfig;
     currentRepeatIterationRef.current = 1;
     setCurrentRepeatIteration(1);
+    playlistIndexRef.current = 0;
+    setCurrentPlaylistIndex(0);
 
     if (startPlaybackNow) {
+      if (newConfig.targetType === 'playlist' && newConfig.playlistItems && newConfig.playlistItems.length > 0) {
+        startPlaylistAt(0);
+        return;
+      }
+
       const targetSurahNum =
         newConfig.targetType === 'per_ayah' ? selectedSurah.number : newConfig.surahNumber;
       const targetStartAyah =
@@ -628,9 +684,34 @@ export const QuranView: React.FC<QuranViewProps> = ({
     }
   };
 
+  // One-click quick launcher for saved multi-surah/ayah selection
+  const handleOneClickPlayPlaylist = () => {
+    const items = repeatConfig.playlistItems || [];
+    if (items.length === 0) {
+      setRepeatModalInitialTab('playlist');
+      setShowRepeatModal(true);
+      return;
+    }
+
+    if (isPlayingAudio && repeatConfig.targetType === 'playlist') {
+      stopAudio();
+      return;
+    }
+
+    const nextConfig: QuranRepeatConfig = {
+      ...repeatConfig,
+      targetType: 'playlist',
+    };
+    handleApplyRepeatConfig(nextConfig, true);
+  };
+
   const getRepeatBadgeText = (): string => {
     const timesLabel =
       repeatConfig.repeatTimes === 'infinite' ? '∞' : `${repeatConfig.repeatTimes}x`;
+    if (repeatConfig.targetType === 'playlist') {
+      const count = repeatConfig.playlistItems?.length || 0;
+      return count > 0 ? `${timesLabel} (${count} Pilihan)` : 'Daftar Putar';
+    }
     if (repeatConfig.repeatTimes === 1 && repeatConfig.targetType === 'per_ayah') {
       return '1x';
     }
@@ -742,6 +823,47 @@ export const QuranView: React.FC<QuranViewProps> = ({
       const total = activeVerses.length;
       const activeSurah = selectedSurahRef.current;
       const cfg = repeatConfigRef.current;
+
+      // Mode 0: Multi-Surah / Multi-Ayah Playlist Queue
+      if (cfg.targetType === 'playlist' && cfg.playlistItems && cfg.playlistItems.length > 0) {
+        const items = cfg.playlistItems;
+        const idx = Math.min(playlistIndexRef.current, items.length - 1);
+        const curItem = items[idx];
+
+        if (curItem.surahNumber === activeSurah.number) {
+          const start = Math.max(1, Math.min(total, curItem.startAyah));
+          const end = Math.max(start, Math.min(total, curItem.endAyah));
+
+          if (ayahNumber < start) {
+            const startObj = activeVerses.find((v) => v.numberInSurah === start);
+            startAyahPlayback(start, startObj?.audioUrl);
+            return;
+          }
+
+          if (ayahNumber < end) {
+            const nextAyahNumber = ayahNumber + 1;
+            const nextAyah = activeVerses.find((v) => v.numberInSurah === nextAyahNumber);
+            startAyahPlayback(nextAyahNumber, nextAyah?.audioUrl);
+            return;
+          }
+
+          // Reached end of current playlist item
+          if (idx + 1 < items.length) {
+            startPlaylistAt(idx + 1);
+            return;
+          }
+
+          // Reached end of entire playlist -> check repeat count
+          if (cfg.repeatTimes === 'infinite' || currentRepeatIterationRef.current < cfg.repeatTimes) {
+            currentRepeatIterationRef.current += 1;
+            setCurrentRepeatIteration(currentRepeatIterationRef.current);
+            startPlaylistAt(0);
+          } else {
+            stopAudio();
+          }
+          return;
+        }
+      }
 
       // Mode 1: Repeat each ayah N times (or infinite) before moving to next ayah
       if (cfg.targetType === 'per_ayah') {
@@ -880,6 +1002,24 @@ export const QuranView: React.FC<QuranViewProps> = ({
     }
   };
 
+  const pauseAudioForTransition = () => {
+    if (retryTimeoutRef.current) {
+      clearTimeout(retryTimeoutRef.current);
+      retryTimeoutRef.current = null;
+    }
+    if (rafRef.current) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.ontimeupdate = null;
+      audioRef.current.onended = null;
+      audioRef.current.onerror = null;
+      audioRef.current.currentTime = 0;
+    }
+  };
+
   const stopAudio = () => {
     if (retryTimeoutRef.current) {
       clearTimeout(retryTimeoutRef.current);
@@ -916,6 +1056,8 @@ export const QuranView: React.FC<QuranViewProps> = ({
     setCurrentPlayingAyah(null);
     currentRepeatIterationRef.current = 1;
     setCurrentRepeatIteration(1);
+    playlistIndexRef.current = 0;
+    setCurrentPlaylistIndex(0);
     setAudioProgress({ currentTime: 0, duration: 0, progressPercent: 0 });
     releaseWakeLock();
   };
@@ -1197,10 +1339,50 @@ export const QuranView: React.FC<QuranViewProps> = ({
             <span>Catatan Pengajian</span>
           </button>
 
+          {/* 1-Click Play Multi Surah / Ayah Selection */}
+          <button
+            id="quran-toolbar-btn-playlist"
+            onClick={handleOneClickPlayPlaylist}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold shadow-xs transition-all cursor-pointer ${
+              isPlayingAudio && repeatConfig.targetType === 'playlist'
+                ? 'bg-emerald-700 text-white ring-2 ring-emerald-300'
+                : (repeatConfig.playlistItems?.length || 0) > 0
+                ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                : 'bg-teal-50 hover:bg-teal-100 dark:bg-teal-950/60 dark:hover:bg-teal-900 text-teal-800 dark:text-teal-200 border border-teal-200 dark:border-teal-800'
+            }`}
+            title={
+              (repeatConfig.playlistItems?.length || 0) > 0
+                ? 'Sekali klik untuk memutar seluruh surat/ayat pilihan Anda'
+                : 'Pilih beberapa surat atau ayat untuk diputar sekaligus dalam 1 klik'
+            }
+          >
+            {(repeatConfig.playlistItems?.length || 0) > 0 ? (
+              isPlayingAudio && repeatConfig.targetType === 'playlist' ? (
+                <>
+                  <Square className="w-3 h-3" />
+                  <span>Stop Daftar ({currentPlaylistIndex + 1}/{repeatConfig.playlistItems?.length})</span>
+                </>
+              ) : (
+                <>
+                  <Play className="w-3.5 h-3.5" />
+                  <span>Putar {repeatConfig.playlistItems?.length} Pilihan</span>
+                </>
+              )
+            ) : (
+              <>
+                <ListMusic className="w-3.5 h-3.5" />
+                <span>Multi Surat/Ayat</span>
+              </>
+            )}
+          </button>
+
           {/* Repeat Reading Config Button */}
           <button
             id="quran-toolbar-btn-repeat"
-            onClick={() => setShowRepeatModal(true)}
+            onClick={() => {
+              setRepeatModalInitialTab(undefined);
+              setShowRepeatModal(true);
+            }}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold shadow-xs transition-all cursor-pointer ${
               isRepeatModeActive
                 ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 ring-1 ring-amber-300'
@@ -1486,10 +1668,45 @@ export const QuranView: React.FC<QuranViewProps> = ({
         <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
           <button
             type="button"
-            onClick={() => setShowRepeatModal(true)}
+            onClick={handleOneClickPlayPlaylist}
+            className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold shadow-xs transition-all active:scale-95 cursor-pointer ${
+              isPlayingAudio && repeatConfig.targetType === 'playlist'
+                ? 'bg-emerald-700 text-white ring-1 ring-emerald-300'
+                : (repeatConfig.playlistItems?.length || 0) > 0
+                ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                : 'bg-teal-50 hover:bg-teal-100 dark:bg-teal-950/60 dark:hover:bg-teal-900 text-teal-800 dark:text-teal-200 border border-teal-200 dark:border-teal-800'
+            }`}
+            title="Putar beberapa surat/ayat sekaligus dalam sekali klik"
+          >
+            {(repeatConfig.playlistItems?.length || 0) > 0 ? (
+              isPlayingAudio && repeatConfig.targetType === 'playlist' ? (
+                <>
+                  <Square className="w-3 h-3" />
+                  <span>Stop ({currentPlaylistIndex + 1}/{repeatConfig.playlistItems?.length})</span>
+                </>
+              ) : (
+                <>
+                  <Play className="w-3 h-3" />
+                  <span>Putar {repeatConfig.playlistItems?.length} Pilihan</span>
+                </>
+              )
+            ) : (
+              <>
+                <ListMusic className="w-3.5 h-3.5" />
+                <span>Multi Surat/Ayat</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setRepeatModalInitialTab(undefined);
+              setShowRepeatModal(true);
+            }}
             className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold shadow-xs transition-all active:scale-95 cursor-pointer ${
               isRepeatModeActive
-                ? 'bg-emerald-600 hover:bg-emerald-500 text-white ring-1 ring-emerald-400'
+                ? 'bg-amber-400 hover:bg-amber-300 text-slate-950 ring-1 ring-amber-300'
                 : 'bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:hover:bg-emerald-900 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800'
             }`}
             title="Atur pengulangan bacaan Al-Qur'an (1x, 2x, custom, atau terusan)"
@@ -1680,12 +1897,28 @@ export const QuranView: React.FC<QuranViewProps> = ({
                         )}
                         {isPlayingThis && isRepeatModeActive && (
                           <span className="text-[10px] bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200 px-2 py-0.5 rounded-full font-bold flex items-center gap-1 border border-emerald-300 dark:border-emerald-700">
-                            <Repeat className="w-2.5 h-2.5" />
-                            <span>
-                              {repeatConfig.repeatTimes === 'infinite'
-                                ? `Putaran ke-${currentRepeatIteration} (∞)`
-                                : `Putaran ${currentRepeatIteration}/${repeatConfig.repeatTimes}`}
-                            </span>
+                            {repeatConfig.targetType === 'playlist' && (repeatConfig.playlistItems?.length || 0) > 0 ? (
+                              <>
+                                <ListMusic className="w-2.5 h-2.5" />
+                                <span>
+                                  Daftar {currentPlaylistIndex + 1}/{repeatConfig.playlistItems?.length}
+                                  {repeatConfig.repeatTimes === 'infinite'
+                                    ? ` • Putaran ${currentRepeatIteration} (∞)`
+                                    : repeatConfig.repeatTimes > 1
+                                    ? ` • ${currentRepeatIteration}/${repeatConfig.repeatTimes}`
+                                    : ''}
+                                </span>
+                              </>
+                            ) : (
+                              <>
+                                <Repeat className="w-2.5 h-2.5" />
+                                <span>
+                                  {repeatConfig.repeatTimes === 'infinite'
+                                    ? `Putaran ke-${currentRepeatIteration} (∞)`
+                                    : `Putaran ${currentRepeatIteration}/${repeatConfig.repeatTimes}`}
+                                </span>
+                              </>
+                            )}
                           </span>
                         )}
                         {isBookmarked && !isPlayingThis && !isTargetFlashed && (
@@ -1925,17 +2158,32 @@ export const QuranView: React.FC<QuranViewProps> = ({
             </button>
 
             <button
-              onClick={() => setShowRepeatModal(true)}
+              onClick={() => {
+                setRepeatModalInitialTab(repeatConfig.targetType);
+                setShowRepeatModal(true);
+              }}
               className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold flex items-center gap-0.5 cursor-pointer transition-colors shrink-0 ${
                 isRepeatModeActive
                   ? 'bg-emerald-600 text-white'
                   : 'bg-white/10 text-slate-300 hover:bg-white/20'
               }`}
-              title="Atur pengulangan bacaan (1x, 2x, custom, terusan)"
+              title="Atur daftar putar & pengulangan bacaan"
             >
-              <Repeat className="w-2.5 h-2.5" />
+              {repeatConfig.targetType === 'playlist' ? (
+                <ListMusic className="w-2.5 h-2.5" />
+              ) : (
+                <Repeat className="w-2.5 h-2.5" />
+              )}
               <span>
-                {repeatConfig.repeatTimes === 'infinite'
+                {repeatConfig.targetType === 'playlist' && (repeatConfig.playlistItems?.length || 0) > 0
+                  ? `${currentPlaylistIndex + 1}/${repeatConfig.playlistItems?.length}${
+                      repeatConfig.repeatTimes === 'infinite'
+                        ? `•∞`
+                        : repeatConfig.repeatTimes > 1
+                        ? `•${currentRepeatIteration}/${repeatConfig.repeatTimes}`
+                        : ''
+                    }`
+                  : repeatConfig.repeatTimes === 'infinite'
                   ? `∞(${currentRepeatIteration})`
                   : isRepeatModeActive
                   ? `${currentRepeatIteration}/${repeatConfig.repeatTimes}`
@@ -2000,12 +2248,14 @@ export const QuranView: React.FC<QuranViewProps> = ({
               <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
               <span>{selectedSurah.number}:{currentPlayingAyah}</span>
             </div>
-            <div className="hidden md:block truncate max-w-[120px]">
+            <div className="hidden md:block truncate max-w-[130px]">
               <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
                 QS. {selectedSurah.englishName}
               </p>
-              <p className="text-[10px] text-amber-700 dark:text-amber-400 font-medium">
-                Menyimak
+              <p className="text-[10px] text-amber-700 dark:text-amber-400 font-medium truncate">
+                {repeatConfig.targetType === 'playlist' && (repeatConfig.playlistItems?.length || 0) > 0
+                  ? `Daftar ${currentPlaylistIndex + 1}/${repeatConfig.playlistItems?.length}`
+                  : 'Menyimak'}
               </p>
             </div>
           </button>
@@ -2059,19 +2309,34 @@ export const QuranView: React.FC<QuranViewProps> = ({
 
           {/* Right: Repeat config, Auto-follow, Volume with Auto-Hide popover, and Auto-Hide / Minimize button */}
           <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-            {/* Repeat Config Quick Button */}
+            {/* Repeat & Playlist Config Quick Button */}
             <button
-              onClick={() => setShowRepeatModal(true)}
+              onClick={() => {
+                setRepeatModalInitialTab(repeatConfig.targetType);
+                setShowRepeatModal(true);
+              }}
               className={`p-1.5 sm:px-2 sm:py-1 rounded-lg text-[10px] font-bold border flex items-center gap-1 cursor-pointer transition-colors ${
                 isRepeatModeActive
                   ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
                   : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-200'
               }`}
-              title="Atur pengulangan bacaan (1x, 2x, custom, terusan)"
+              title="Atur daftar putar & pengulangan bacaan (1x, 2x, custom, terusan)"
             >
-              <Repeat className="w-3 h-3" />
+              {repeatConfig.targetType === 'playlist' ? (
+                <ListMusic className="w-3 h-3" />
+              ) : (
+                <Repeat className="w-3 h-3" />
+              )}
               <span className="font-mono">
-                {repeatConfig.repeatTimes === 'infinite'
+                {repeatConfig.targetType === 'playlist' && (repeatConfig.playlistItems?.length || 0) > 0
+                  ? `${currentPlaylistIndex + 1}/${repeatConfig.playlistItems?.length}${
+                      repeatConfig.repeatTimes === 'infinite'
+                        ? `•∞`
+                        : repeatConfig.repeatTimes > 1
+                        ? `•${currentRepeatIteration}/${repeatConfig.repeatTimes}`
+                        : ''
+                    }`
+                  : repeatConfig.repeatTimes === 'infinite'
                   ? `∞ (${currentRepeatIteration})`
                   : isRepeatModeActive
                   ? `${currentRepeatIteration}/${repeatConfig.repeatTimes}`
@@ -2372,13 +2637,14 @@ export const QuranView: React.FC<QuranViewProps> = ({
         currentActiveAyah={currentPlayingAyah || 1}
       />
 
-      {/* Modal Pengulangan Membaca Al-Qur'an (1x, 2x, Custom, Terusan per Surat / Ayat) */}
+      {/* Modal Pengulangan Membaca Al-Qur'an (1x, 2x, Custom, Terusan per Surat / Ayat / Multi-Pilihan) */}
       <QuranRepeatModal
         isOpen={showRepeatModal}
         onClose={() => setShowRepeatModal(false)}
         activeSurah={selectedSurah}
         currentPlayingAyah={currentPlayingAyah}
         config={repeatConfig}
+        initialTab={repeatModalInitialTab}
         onApplyConfig={handleApplyRepeatConfig}
       />
     </div>
