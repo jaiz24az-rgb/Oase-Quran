@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { BookOpen, Search, Volume2, Volume1, VolumeX, Pause, Play, Square, Bookmark, BookmarkCheck, Sparkles, SlidersHorizontal, Info, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, X, Eye, EyeOff, Layers, Brain, ArrowRight, Maximize2, Minimize2, HeartPulse, FileText } from 'lucide-react';
+import { BookOpen, Search, Volume2, Volume1, VolumeX, Pause, Play, Square, Bookmark, BookmarkCheck, Sparkles, SlidersHorizontal, Info, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, X, Eye, EyeOff, Layers, Brain, ArrowRight, Maximize2, Minimize2, HeartPulse, FileText, Hash, Repeat } from 'lucide-react';
 import { SURAH_LIST, fetchSurahVerses, LOCAL_SURAHS_MAP } from '../data/quranData';
 import { QuranAyah, QuranSurah } from '../types';
 import { renderTajwidText, TAJWID_RULES } from '../utils/tajwidHighlighter';
@@ -8,6 +8,8 @@ import { QuranMappingView } from './QuranMappingView';
 import { QuranMemorizeSHQView } from './QuranMemorizeSHQView';
 import { QuranMedisView } from './QuranMedisView';
 import { KajianNotesView } from './KajianNotesView';
+import { AyahJumpModal } from './AyahJumpModal';
+import { QuranRepeatModal, QuranRepeatConfig } from './QuranRepeatModal';
 import { getSurahWordTimings, WordTimingSegment } from '../utils/quranTimingService';
 
 interface QuranViewProps {
@@ -71,6 +73,45 @@ export const QuranView: React.FC<QuranViewProps> = ({
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [filterJuz30, setFilterJuz30] = useState<boolean>(false);
   const [showSurahModal, setShowSurahModal] = useState<boolean>(false);
+  const [showAyahJumpModal, setShowAyahJumpModal] = useState<boolean>(false);
+  const [showRepeatModal, setShowRepeatModal] = useState<boolean>(false);
+  const [quickAyahInput, setQuickAyahInput] = useState<string>('');
+  const [targetAyahFlash, setTargetAyahFlash] = useState<number | null>(null);
+
+  const performScrollToAyah = (ayahNum: number) => {
+    const el = document.getElementById(`ayah-${ayahNum}`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setTargetAyahFlash(ayahNum);
+      setTimeout(() => setTargetAyahFlash(null), 3500);
+    }
+  };
+
+  const handleJumpToAyah = (ayahNum: number, targetSurahNum?: number) => {
+    const surahNum = targetSurahNum || selectedSurah.number;
+    const surah = SURAH_LIST.find((s) => s.number === surahNum);
+    if (!surah) return;
+
+    const validAyah = Math.max(1, Math.min(surah.numberOfAyahs, Math.floor(ayahNum)));
+
+    if (surah.number !== selectedSurah.number) {
+      setSelectedSurah(surah);
+      setTimeout(() => {
+        performScrollToAyah(validAyah);
+      }, 650);
+    } else {
+      performScrollToAyah(validAyah);
+    }
+  };
+
+  const handleQuickAyahSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const num = parseInt(quickAyahInput, 10);
+    if (!isNaN(num) && num >= 1 && num <= selectedSurah.numberOfAyahs) {
+      handleJumpToAyah(num);
+      setQuickAyahInput('');
+    }
+  };
 
   const handlePrevSurah = () => {
     if (selectedSurah.number > 1) {
@@ -92,10 +133,16 @@ export const QuranView: React.FC<QuranViewProps> = ({
     }
   };
 
-  const handleSelectSurah = (surah: QuranSurah) => {
+  const handleSelectSurah = (surah: QuranSurah, targetAyahNumber?: number) => {
     setSelectedSurah(surah);
     setShowSurahModal(false);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (targetAyahNumber && targetAyahNumber >= 1) {
+      setTimeout(() => {
+        handleJumpToAyah(targetAyahNumber, surah.number);
+      }, 500);
+    } else {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
   };
 
   // Sync with initialSurahNumber when it changes
@@ -137,6 +184,52 @@ export const QuranView: React.FC<QuranViewProps> = ({
   const currentCandidatesRef = useRef<string[]>([]);
   const retryTimeoutRef = useRef<number | null>(null);
   const wakeLockRef = useRef<any>(null);
+
+  // Repeat playback state & refs (always fresh inside audio.onended callbacks)
+  const [repeatConfig, setRepeatConfig] = useState<QuranRepeatConfig>(() => {
+    try {
+      const saved = localStorage.getItem('tarjih_quran_repeat_config');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && parsed.targetType && parsed.repeatTimes !== undefined) {
+          return parsed;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return {
+      targetType: 'per_ayah',
+      repeatTimes: 1,
+      surahNumber: initialSurahNumber || 1,
+      startAyah: 1,
+      endAyah: 7,
+    };
+  });
+  const [currentRepeatIteration, setCurrentRepeatIteration] = useState<number>(1);
+
+  const repeatConfigRef = useRef<QuranRepeatConfig>(repeatConfig);
+  const currentRepeatIterationRef = useRef<number>(1);
+  const versesRef = useRef<QuranAyah[]>(verses);
+  const selectedSurahRef = useRef<QuranSurah>(selectedSurah);
+  const pendingAutoPlayRef = useRef<{ surahNumber: number; ayahNumber: number } | null>(null);
+
+  useEffect(() => {
+    repeatConfigRef.current = repeatConfig;
+    try {
+      localStorage.setItem('tarjih_quran_repeat_config', JSON.stringify(repeatConfig));
+    } catch {
+      // ignore
+    }
+  }, [repeatConfig]);
+
+  useEffect(() => {
+    versesRef.current = verses;
+  }, [verses]);
+
+  useEffect(() => {
+    selectedSurahRef.current = selectedSurah;
+  }, [selectedSurah]);
 
   // Audio & Highlight sync calibration
   const [syncOffsetMs, setSyncOffsetMs] = useState<number>(() => {
@@ -315,8 +408,22 @@ export const QuranView: React.FC<QuranViewProps> = ({
     // Fetch verses data
     fetchSurahVerses(selectedSurah.number).then((data) => {
       if (isMounted) {
+        versesRef.current = data;
         setVerses(data);
         setIsLoadingVerses(false);
+
+        const pending = pendingAutoPlayRef.current;
+        if (pending && pending.surahNumber === selectedSurah.number) {
+          pendingAutoPlayRef.current = null;
+          const clampedAyah = Math.max(1, Math.min(data.length || 1, pending.ayahNumber));
+          const targetObj = data.find((v) => v.numberInSurah === clampedAyah);
+          currentRepeatIterationRef.current = 1;
+          setCurrentRepeatIteration(1);
+          startAyahPlayback(clampedAyah, targetObj?.audioUrl);
+          setTimeout(() => {
+            performScrollToAyah(clampedAyah);
+          }, 150);
+        }
       }
     });
 
@@ -412,10 +519,33 @@ export const QuranView: React.FC<QuranViewProps> = ({
   };
 
   // Silently preload next ayah's audio while current verse is reciting to guarantee gapless transition
-  const preloadNextAyah = (nextAyahNum: number) => {
-    if (nextAyahNum <= verses.length) {
-      const nextAyah = verses.find((v) => v.numberInSurah === nextAyahNum);
-      const candidates = getAyahAudioCandidates(selectedSurah.number, nextAyahNum, nextAyah?.audioUrl);
+  const preloadNextAyah = (currentAyahNum: number) => {
+    const activeVerses = versesRef.current;
+    const activeSurah = selectedSurahRef.current;
+    const cfg = repeatConfigRef.current;
+    let nextAyahToPreload: number | null = null;
+
+    if (cfg.targetType === 'ayah_range' && cfg.surahNumber === activeSurah.number) {
+      const start = Math.max(1, Math.min(activeVerses.length, cfg.startAyah));
+      const end = Math.max(start, Math.min(activeVerses.length, cfg.endAyah));
+      if (currentAyahNum < end) {
+        nextAyahToPreload = currentAyahNum + 1;
+      } else if (cfg.repeatTimes === 'infinite' || currentRepeatIterationRef.current < cfg.repeatTimes) {
+        nextAyahToPreload = start;
+      }
+    } else if (cfg.targetType === 'surah' && cfg.surahNumber === activeSurah.number) {
+      if (currentAyahNum < activeVerses.length) {
+        nextAyahToPreload = currentAyahNum + 1;
+      } else if (cfg.repeatTimes === 'infinite' || currentRepeatIterationRef.current < cfg.repeatTimes) {
+        nextAyahToPreload = 1;
+      }
+    } else if (currentAyahNum < activeVerses.length) {
+      nextAyahToPreload = currentAyahNum + 1;
+    }
+
+    if (nextAyahToPreload !== null && nextAyahToPreload <= activeVerses.length) {
+      const nextAyah = activeVerses.find((v) => v.numberInSurah === nextAyahToPreload);
+      const candidates = getAyahAudioCandidates(activeSurah.number, nextAyahToPreload, nextAyah?.audioUrl);
       if (candidates.length > 0) {
         if (!nextAudioPreloadRef.current) {
           nextAudioPreloadRef.current = new Audio();
@@ -436,24 +566,92 @@ export const QuranView: React.FC<QuranViewProps> = ({
     return audioRef.current;
   };
 
-  // Resilient Audio Controller: Supports full long surahs (e.g. Al-Baqarah 286 ayahs) without stopping
+  // Internal playback launcher (safe for automatic repeats without hitting pause toggle)
+  const startAyahPlayback = (ayahNumber: number, audioUrl?: string) => {
+    if (retryTimeoutRef.current) {
+      clearTimeout(retryTimeoutRef.current);
+      retryTimeoutRef.current = null;
+    }
+
+    const activeSurah = selectedSurahRef.current;
+    const candidates = getAyahAudioCandidates(activeSurah.number, ayahNumber, audioUrl);
+    currentCandidatesRef.current = candidates;
+    candidateIndexRef.current = 0;
+
+    playCandidateForAyah(ayahNumber, 0);
+  };
+
+  // Resilient Audio Controller: Supports full long surahs & custom repeats
   const handlePlayAyahAudio = (ayahNumber: number, audioUrl?: string) => {
     if (currentPlayingAyah === ayahNumber && isPlayingAudio) {
       stopAudio();
       return;
     }
 
-    if (retryTimeoutRef.current) {
-      clearTimeout(retryTimeoutRef.current);
-      retryTimeoutRef.current = null;
-    }
-
-    const candidates = getAyahAudioCandidates(selectedSurah.number, ayahNumber, audioUrl);
-    currentCandidatesRef.current = candidates;
-    candidateIndexRef.current = 0;
-
-    playCandidateForAyah(ayahNumber, 0);
+    currentRepeatIterationRef.current = 1;
+    setCurrentRepeatIteration(1);
+    startAyahPlayback(ayahNumber, audioUrl);
   };
+
+  const handleApplyRepeatConfig = (newConfig: QuranRepeatConfig, startPlaybackNow: boolean) => {
+    setRepeatConfig(newConfig);
+    repeatConfigRef.current = newConfig;
+    currentRepeatIterationRef.current = 1;
+    setCurrentRepeatIteration(1);
+
+    if (startPlaybackNow) {
+      const targetSurahNum =
+        newConfig.targetType === 'per_ayah' ? selectedSurah.number : newConfig.surahNumber;
+      const targetStartAyah =
+        newConfig.targetType === 'surah'
+          ? 1
+          : newConfig.targetType === 'ayah_range'
+          ? newConfig.startAyah
+          : currentPlayingAyah || 1;
+
+      if (targetSurahNum !== selectedSurah.number) {
+        const nextSurah = SURAH_LIST.find((s) => s.number === targetSurahNum);
+        if (nextSurah) {
+          getOrCreateAudio();
+          pendingAutoPlayRef.current = {
+            surahNumber: nextSurah.number,
+            ayahNumber: targetStartAyah,
+          };
+          setSelectedSurah(nextSurah);
+        }
+      } else {
+        const clampedAyah = Math.max(1, Math.min(versesRef.current.length || 1, targetStartAyah));
+        const targetObj = versesRef.current.find((v) => v.numberInSurah === clampedAyah);
+        startAyahPlayback(clampedAyah, targetObj?.audioUrl);
+        performScrollToAyah(clampedAyah);
+      }
+    }
+  };
+
+  const getRepeatBadgeText = (): string => {
+    const timesLabel =
+      repeatConfig.repeatTimes === 'infinite' ? '∞' : `${repeatConfig.repeatTimes}x`;
+    if (repeatConfig.repeatTimes === 1 && repeatConfig.targetType === 'per_ayah') {
+      return '1x';
+    }
+    if (repeatConfig.targetType === 'ayah_range') {
+      const s = SURAH_LIST.find((item) => item.number === repeatConfig.surahNumber);
+      const surahShort = s ? `${s.number}:` : '';
+      const rangeStr =
+        repeatConfig.startAyah === repeatConfig.endAyah
+          ? `${surahShort}${repeatConfig.startAyah}`
+          : `${surahShort}${repeatConfig.startAyah}-${repeatConfig.endAyah}`;
+      return `${timesLabel} (${rangeStr})`;
+    }
+    if (repeatConfig.targetType === 'surah') {
+      const s = SURAH_LIST.find((item) => item.number === repeatConfig.surahNumber);
+      return `${timesLabel} (${s ? s.englishName : 'Surah'})`;
+    }
+    return `${timesLabel} Tiap Ayat`;
+  };
+
+  const isRepeatModeActive =
+    repeatConfig.repeatTimes !== 1 || repeatConfig.targetType !== 'per_ayah';
 
   const playCandidateForAyah = (ayahNumber: number, candidateIdx: number) => {
     const audio = getOrCreateAudio();
@@ -481,6 +679,7 @@ export const QuranView: React.FC<QuranViewProps> = ({
     };
 
     audio.play().then(() => {
+      const activeSurah = selectedSurahRef.current;
       setIsPlayingAudio(true);
       setCurrentPlayingAyah(ayahNumber);
       startRafTicker(audio);
@@ -488,14 +687,14 @@ export const QuranView: React.FC<QuranViewProps> = ({
       resetPlayerAutoHideTimer();
 
       // Preload next verse so long recitations never pause for buffering
-      preloadNextAyah(ayahNumber + 1);
+      preloadNextAyah(ayahNumber);
 
       // Setup MediaSession for background & lockscreen playback (informing OS that playback is continuous)
       if ('mediaSession' in navigator) {
         try {
           navigator.mediaSession.playbackState = 'playing';
           navigator.mediaSession.metadata = new MediaMetadata({
-            title: `Ayat ${ayahNumber} • QS. ${selectedSurah.englishName}`,
+            title: `Ayat ${ayahNumber} • QS. ${activeSurah.englishName}`,
             artist: 'Syekh Misyari Rasyid Al-Afasy',
             album: "Mushaf Al-Qur'an Indonesia",
           });
@@ -507,15 +706,21 @@ export const QuranView: React.FC<QuranViewProps> = ({
             if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
           });
           navigator.mediaSession.setActionHandler('nexttrack', () => {
-            if (ayahNumber < verses.length) {
-              const nextAyah = verses.find((v) => v.numberInSurah === ayahNumber + 1);
-              handlePlayAyahAudio(ayahNumber + 1, nextAyah?.audioUrl);
+            const activeVerses = versesRef.current;
+            if (ayahNumber < activeVerses.length) {
+              const nextAyah = activeVerses.find((v) => v.numberInSurah === ayahNumber + 1);
+              currentRepeatIterationRef.current = 1;
+              setCurrentRepeatIteration(1);
+              startAyahPlayback(ayahNumber + 1, nextAyah?.audioUrl);
             }
           });
           navigator.mediaSession.setActionHandler('previoustrack', () => {
+            const activeVerses = versesRef.current;
             if (ayahNumber > 1) {
-              const prevAyah = verses.find((v) => v.numberInSurah === ayahNumber - 1);
-              handlePlayAyahAudio(ayahNumber - 1, prevAyah?.audioUrl);
+              const prevAyah = activeVerses.find((v) => v.numberInSurah === ayahNumber - 1);
+              currentRepeatIterationRef.current = 1;
+              setCurrentRepeatIteration(1);
+              startAyahPlayback(ayahNumber - 1, prevAyah?.audioUrl);
             }
           });
         } catch {
@@ -532,11 +737,101 @@ export const QuranView: React.FC<QuranViewProps> = ({
         cancelAnimationFrame(rafRef.current);
         rafRef.current = null;
       }
-      // Continuous playback for entire surah regardless of length (e.g. Al-Baqarah 286 ayahs)
-      if (ayahNumber < verses.length) {
+
+      const activeVerses = versesRef.current;
+      const total = activeVerses.length;
+      const activeSurah = selectedSurahRef.current;
+      const cfg = repeatConfigRef.current;
+
+      // Mode 1: Repeat each ayah N times (or infinite) before moving to next ayah
+      if (cfg.targetType === 'per_ayah') {
+        if (cfg.repeatTimes === 'infinite' || currentRepeatIterationRef.current < cfg.repeatTimes) {
+          currentRepeatIterationRef.current += 1;
+          setCurrentRepeatIteration(currentRepeatIterationRef.current);
+          const sameAyah = activeVerses.find((v) => v.numberInSurah === ayahNumber);
+          startAyahPlayback(ayahNumber, sameAyah?.audioUrl);
+          return;
+        }
+        currentRepeatIterationRef.current = 1;
+        setCurrentRepeatIteration(1);
+        if (ayahNumber < total) {
+          const nextAyahNumber = ayahNumber + 1;
+          const nextAyah = activeVerses.find((v) => v.numberInSurah === nextAyahNumber);
+          startAyahPlayback(nextAyahNumber, nextAyah?.audioUrl);
+        } else {
+          stopAudio();
+        }
+        return;
+      }
+
+      // Mode 2: Repeat selected ayah or ayah range within target Surah
+      if (cfg.targetType === 'ayah_range' && cfg.surahNumber === activeSurah.number) {
+        const start = Math.max(1, Math.min(total, cfg.startAyah));
+        const end = Math.max(start, Math.min(total, cfg.endAyah));
+
+        if (ayahNumber < start) {
+          const startObj = activeVerses.find((v) => v.numberInSurah === start);
+          startAyahPlayback(start, startObj?.audioUrl);
+          return;
+        }
+
+        if (ayahNumber < end) {
+          const nextAyahNumber = ayahNumber + 1;
+          const nextAyah = activeVerses.find((v) => v.numberInSurah === nextAyahNumber);
+          startAyahPlayback(nextAyahNumber, nextAyah?.audioUrl);
+          return;
+        }
+
+        // Reached end of range
+        if (cfg.repeatTimes === 'infinite' || currentRepeatIterationRef.current < cfg.repeatTimes) {
+          currentRepeatIterationRef.current += 1;
+          setCurrentRepeatIteration(currentRepeatIterationRef.current);
+          const startObj = activeVerses.find((v) => v.numberInSurah === start);
+          startAyahPlayback(start, startObj?.audioUrl);
+          if (autoFollowAyah) {
+            const el = document.getElementById(`ayah-${start}`);
+            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }
+        } else {
+          currentRepeatIterationRef.current = 1;
+          setCurrentRepeatIteration(1);
+          stopAudio();
+        }
+        return;
+      }
+
+      // Mode 3: Repeat full Surah (1 to total verses)
+      if (cfg.targetType === 'surah' && cfg.surahNumber === activeSurah.number) {
+        if (ayahNumber < total) {
+          const nextAyahNumber = ayahNumber + 1;
+          const nextAyah = activeVerses.find((v) => v.numberInSurah === nextAyahNumber);
+          startAyahPlayback(nextAyahNumber, nextAyah?.audioUrl);
+          return;
+        }
+
+        // Reached end of Surah
+        if (cfg.repeatTimes === 'infinite' || currentRepeatIterationRef.current < cfg.repeatTimes) {
+          currentRepeatIterationRef.current += 1;
+          setCurrentRepeatIteration(currentRepeatIterationRef.current);
+          const firstObj = activeVerses.find((v) => v.numberInSurah === 1);
+          startAyahPlayback(1, firstObj?.audioUrl);
+          if (autoFollowAyah) {
+            const el = document.getElementById('ayah-1');
+            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }
+        } else {
+          currentRepeatIterationRef.current = 1;
+          setCurrentRepeatIteration(1);
+          stopAudio();
+        }
+        return;
+      }
+
+      // Fallback normal continuous playback when browsing a different surah
+      if (ayahNumber < total) {
         const nextAyahNumber = ayahNumber + 1;
-        const nextAyah = verses.find((v) => v.numberInSurah === nextAyahNumber);
-        handlePlayAyahAudio(nextAyahNumber, nextAyah?.audioUrl);
+        const nextAyah = activeVerses.find((v) => v.numberInSurah === nextAyahNumber);
+        startAyahPlayback(nextAyahNumber, nextAyah?.audioUrl);
       } else {
         stopAudio();
       }
@@ -555,16 +850,18 @@ export const QuranView: React.FC<QuranViewProps> = ({
       console.info(`Switching to backup audio mirror ${nextIdx + 1} for Ayat ${ayahNumber}...`);
       playCandidateForAyah(ayahNumber, nextIdx);
     } else {
+      const activeVerses = versesRef.current;
+      const activeSurah = selectedSurahRef.current;
       // All candidate mirrors failed for this single verse
-      console.warn(`All audio sources unavailable for Surah ${selectedSurah.number} Ayat ${ayahNumber}. Auto-recovering to next verse.`);
+      console.warn(`All audio sources unavailable for Surah ${activeSurah.number} Ayat ${ayahNumber}. Auto-recovering to next verse.`);
       setAudioNotice(`Ayat ${ayahNumber} dialihkan otomatis karena jaringan audio, lanjut ayat ${ayahNumber + 1}...`);
       setTimeout(() => setAudioNotice(null), 3500);
 
-      if (ayahNumber < verses.length) {
+      if (ayahNumber < activeVerses.length) {
         const nextAyahNumber = ayahNumber + 1;
-        const nextAyah = verses.find((v) => v.numberInSurah === nextAyahNumber);
+        const nextAyah = activeVerses.find((v) => v.numberInSurah === nextAyahNumber);
         retryTimeoutRef.current = window.setTimeout(() => {
-          handlePlayAyahAudio(nextAyahNumber, nextAyah?.audioUrl);
+          startAyahPlayback(nextAyahNumber, nextAyah?.audioUrl);
         }, 500);
       } else {
         stopAudio();
@@ -617,6 +914,8 @@ export const QuranView: React.FC<QuranViewProps> = ({
     }
     setIsPlayingAudio(false);
     setCurrentPlayingAyah(null);
+    currentRepeatIterationRef.current = 1;
+    setCurrentRepeatIteration(1);
     setAudioProgress({ currentTime: 0, duration: 0, progressPercent: 0 });
     releaseWakeLock();
   };
@@ -898,6 +1197,21 @@ export const QuranView: React.FC<QuranViewProps> = ({
             <span>Catatan Pengajian</span>
           </button>
 
+          {/* Repeat Reading Config Button */}
+          <button
+            id="quran-toolbar-btn-repeat"
+            onClick={() => setShowRepeatModal(true)}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold shadow-xs transition-all cursor-pointer ${
+              isRepeatModeActive
+                ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 ring-1 ring-amber-300'
+                : 'bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:hover:bg-emerald-900 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+            }`}
+            title="Atur pengulangan bacaan (1x, 2x, custom, terusan, pilih surat / ayat)"
+          >
+            <Repeat className="w-3.5 h-3.5" />
+            <span>Ulang: {getRepeatBadgeText()}</span>
+          </button>
+
           {/* Tajwid Color Toggle */}
           <button
             onClick={() => setEnableTajwid(!enableTajwid)}
@@ -1078,6 +1392,21 @@ export const QuranView: React.FC<QuranViewProps> = ({
             <ChevronRight className="w-4 h-4" />
           </button>
 
+          {/* Quick Jump / Search Ayah Number Button */}
+          <button
+            onClick={() => setShowAyahJumpModal(true)}
+            className={`rounded-lg sm:rounded-xl text-xs font-bold flex items-center gap-1 transition-all bg-emerald-600 hover:bg-emerald-500 text-white shadow-xs cursor-pointer shrink-0 ${
+              isLandscapeOrFocus ? 'px-2 py-1' : 'px-2.5 sm:px-3 py-1.5 sm:py-2'
+            }`}
+            title={`Cari & Lompat ke Nomor Ayat (1 - ${selectedSurah.numberOfAyahs})`}
+          >
+            <Hash className="w-3.5 h-3.5 text-amber-300" />
+            <span>Ayat</span>
+            <span className="hidden xs:inline font-mono text-[10px] text-emerald-100">
+              (1-{selectedSurah.numberOfAyahs})
+            </span>
+          </button>
+
           {/* Quick Focus Mode Toggle (Hide menus for full reading space in landscape or portrait) */}
           <button
             onClick={toggleFocusMode}
@@ -1102,7 +1431,7 @@ export const QuranView: React.FC<QuranViewProps> = ({
             }`}
             title="Pewarnaan tajwid"
           >
-            <Sparkles className="w-3 h-3 inline mr-0.5" />
+            <Sparkles className="w-3.5 h-3.5 inline mr-0.5" />
             <span className="hidden sm:inline">Tajwid</span>
           </button>
 
@@ -1118,6 +1447,65 @@ export const QuranView: React.FC<QuranViewProps> = ({
           >
             <span className={`w-1.5 h-1.5 rounded-full inline-block mr-1 ${autoFollowAyah ? 'bg-amber-500 animate-pulse' : 'bg-slate-400'}`}></span>
             <span className="hidden sm:inline">Auto-Scroll</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Fast Ayah Finder & Point Jump Strip: Direct type, jump and point seeker */}
+      <div className={`bg-white dark:bg-slate-800 rounded-xl sm:rounded-2xl border border-emerald-200/80 dark:border-emerald-800/80 shadow-xs flex flex-wrap items-center justify-between gap-2 ${
+        isLandscapeOrFocus ? 'p-1 sm:p-1.5 px-2 text-xs' : 'p-2 sm:p-2.5 px-3'
+      }`}>
+        <div className="flex items-center gap-2 flex-1 min-w-[200px]">
+          <div className="flex items-center gap-1.5 text-emerald-800 dark:text-emerald-300 font-bold text-xs shrink-0">
+            <Search className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+            <span className="hidden xs:inline">Cari No. Ayat:</span>
+            <span className="xs:hidden">Ayat:</span>
+          </div>
+
+          <form onSubmit={handleQuickAyahSubmit} className="flex items-center gap-1.5 flex-1 max-w-xs">
+            <input
+              type="number"
+              min={1}
+              max={selectedSurah.numberOfAyahs}
+              inputMode="numeric"
+              value={quickAyahInput}
+              onChange={(e) => setQuickAyahInput(e.target.value)}
+              placeholder={`Ketik 1 - ${selectedSurah.numberOfAyahs}...`}
+              className="w-full px-2.5 py-1 text-xs bg-slate-50 dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700 rounded-lg text-slate-900 dark:text-white placeholder-slate-400 focus:outline-hidden focus:ring-1 focus:ring-emerald-500 font-mono font-bold"
+            />
+            <button
+              type="submit"
+              disabled={!quickAyahInput}
+              className="px-3 py-1 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-lg shrink-0 cursor-pointer shadow-xs disabled:opacity-40 transition-colors"
+            >
+              Lompat
+            </button>
+          </form>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+          <button
+            type="button"
+            onClick={() => setShowRepeatModal(true)}
+            className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold shadow-xs transition-all active:scale-95 cursor-pointer ${
+              isRepeatModeActive
+                ? 'bg-emerald-600 hover:bg-emerald-500 text-white ring-1 ring-emerald-400'
+                : 'bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:hover:bg-emerald-900 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800'
+            }`}
+            title="Atur pengulangan bacaan Al-Qur'an (1x, 2x, custom, atau terusan)"
+          >
+            <Repeat className="w-3.5 h-3.5" />
+            <span>Ulang: {getRepeatBadgeText()}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowAyahJumpModal(true)}
+            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-black shadow-xs transition-transform active:scale-95 cursor-pointer"
+            title="Buka daftar poin-poin pembahasan penting di surah ini"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Poin Penting Surah Ini ▾</span>
           </button>
         </div>
       </div>
@@ -1239,6 +1627,7 @@ export const QuranView: React.FC<QuranViewProps> = ({
             <div className="space-y-4">
               {verses.map((ayah) => {
                 const isPlayingThis = currentPlayingAyah === ayah.numberInSurah && isPlayingAudio;
+                const isTargetFlashed = targetAyahFlash === ayah.numberInSurah;
                 const isBookmarked =
                   lastRead?.surahNumber === selectedSurah.number &&
                   lastRead?.ayahNumber === ayah.numberInSurah;
@@ -1251,10 +1640,12 @@ export const QuranView: React.FC<QuranViewProps> = ({
                       scrollMarginTop: isLandscapeOrFocus ? '45px' : '90px',
                       scrollMarginBottom: isLandscapeOrFocus ? '55px' : '110px',
                     }}
-                    className={`scroll-margin-ayah bg-white dark:bg-slate-800 border transition-all ${
+                    className={`scroll-margin-ayah bg-white dark:bg-slate-800 border transition-all duration-300 ${
                       isLandscapeOrFocus ? 'rounded-xl p-2.5 sm:p-3.5 space-y-2' : 'rounded-2xl p-6 space-y-4'
                     } ${
-                      isPlayingThis
+                      isTargetFlashed
+                        ? 'border-emerald-500 ring-4 ring-emerald-500/50 shadow-xl bg-emerald-50/40 dark:bg-emerald-950/30 scale-[1.01]'
+                        : isPlayingThis
                         ? 'border-amber-400 dark:border-amber-500 ring-2 ring-amber-400/40 shadow-lg bg-gradient-to-b from-amber-50/25 via-emerald-50/15 to-transparent dark:from-amber-950/20 dark:via-emerald-950/10'
                         : isBookmarked
                         ? 'border-amber-400 dark:border-amber-500/80 bg-amber-50/20'
@@ -1265,12 +1656,19 @@ export const QuranView: React.FC<QuranViewProps> = ({
                     <div className={`flex items-center justify-between border-b border-slate-100 dark:border-slate-750 ${isLandscapeOrFocus ? 'pb-1.5' : 'pb-3'}`}>
                       <div className="flex items-center gap-2">
                         <span className={`rounded-lg font-bold flex items-center justify-center ${isLandscapeOrFocus ? 'w-6 h-6 text-[11px]' : 'w-7 h-7 text-xs'} ${
-                          isPlayingThis
+                          isTargetFlashed
+                            ? 'bg-emerald-600 text-white shadow-md'
+                            : isPlayingThis
                             ? 'bg-amber-500 text-white shadow-xs'
                             : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
                         }`}>
                           {selectedSurah.number}:{ayah.numberInSurah}
                         </span>
+                        {isTargetFlashed && (
+                          <span className="text-[10px] bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200 px-2 py-0.5 rounded-full font-bold flex items-center gap-1 border border-emerald-300 dark:border-emerald-700 animate-pulse">
+                            <span>🎯 Target Ayat #{ayah.numberInSurah}</span>
+                          </span>
+                        )}
                         {isPlayingThis && (
                           <span className="text-[10px] bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200 px-2 py-0.5 rounded-full font-bold flex items-center gap-1 border border-amber-300 dark:border-amber-700">
                             <span className="flex h-1.5 w-1.5 relative">
@@ -1280,7 +1678,17 @@ export const QuranView: React.FC<QuranViewProps> = ({
                             <span>{isLandscapeOrFocus ? 'Highlight' : 'Highlight Audio Real-Time'}</span>
                           </span>
                         )}
-                        {isBookmarked && !isPlayingThis && (
+                        {isPlayingThis && isRepeatModeActive && (
+                          <span className="text-[10px] bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200 px-2 py-0.5 rounded-full font-bold flex items-center gap-1 border border-emerald-300 dark:border-emerald-700">
+                            <Repeat className="w-2.5 h-2.5" />
+                            <span>
+                              {repeatConfig.repeatTimes === 'infinite'
+                                ? `Putaran ke-${currentRepeatIteration} (∞)`
+                                : `Putaran ${currentRepeatIteration}/${repeatConfig.repeatTimes}`}
+                            </span>
+                          </span>
+                        )}
+                        {isBookmarked && !isPlayingThis && !isTargetFlashed && (
                           <span className="text-[10px] bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200 px-2 py-0.5 rounded font-semibold">
                             Terakhir Dibaca
                           </span>
@@ -1516,6 +1924,25 @@ export const QuranView: React.FC<QuranViewProps> = ({
               {isPlayingAudio ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
             </button>
 
+            <button
+              onClick={() => setShowRepeatModal(true)}
+              className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold flex items-center gap-0.5 cursor-pointer transition-colors shrink-0 ${
+                isRepeatModeActive
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-white/10 text-slate-300 hover:bg-white/20'
+              }`}
+              title="Atur pengulangan bacaan (1x, 2x, custom, terusan)"
+            >
+              <Repeat className="w-2.5 h-2.5" />
+              <span>
+                {repeatConfig.repeatTimes === 'infinite'
+                  ? `∞(${currentRepeatIteration})`
+                  : isRepeatModeActive
+                  ? `${currentRepeatIteration}/${repeatConfig.repeatTimes}`
+                  : '1x'}
+              </span>
+            </button>
+
             {/* Quick Volume / Mute button */}
             <button
               onClick={() => setIsAudioMuted(!isAudioMuted)}
@@ -1630,8 +2057,28 @@ export const QuranView: React.FC<QuranViewProps> = ({
             </button>
           </div>
 
-          {/* Right: Auto-follow, Volume with Auto-Hide popover, and Auto-Hide / Minimize button */}
+          {/* Right: Repeat config, Auto-follow, Volume with Auto-Hide popover, and Auto-Hide / Minimize button */}
           <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+            {/* Repeat Config Quick Button */}
+            <button
+              onClick={() => setShowRepeatModal(true)}
+              className={`p-1.5 sm:px-2 sm:py-1 rounded-lg text-[10px] font-bold border flex items-center gap-1 cursor-pointer transition-colors ${
+                isRepeatModeActive
+                  ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-200'
+              }`}
+              title="Atur pengulangan bacaan (1x, 2x, custom, terusan)"
+            >
+              <Repeat className="w-3 h-3" />
+              <span className="font-mono">
+                {repeatConfig.repeatTimes === 'infinite'
+                  ? `∞ (${currentRepeatIteration})`
+                  : isRepeatModeActive
+                  ? `${currentRepeatIteration}/${repeatConfig.repeatTimes}`
+                  : '1x'}
+              </span>
+            </button>
+
             {/* Auto-follow toggle */}
             <button
               onClick={() => setAutoFollowAyah(!autoFollowAyah)}
@@ -1868,7 +2315,11 @@ export const QuranView: React.FC<QuranViewProps> = ({
                 return (
                   <button
                     key={surah.number}
-                    onClick={() => handleSelectSurah(surah)}
+                    onClick={() => {
+                      const ayahMatch = searchQuery.match(/(?:[:\s]\s*|\b(?:ayat?|no)\s*)(\d+)/i);
+                      const targetAyah = ayahMatch ? parseInt(ayahMatch[1], 10) : undefined;
+                      handleSelectSurah(surah, targetAyah);
+                    }}
                     className={`w-full text-left p-3 rounded-xl transition-all flex items-center justify-between cursor-pointer ${
                       isSelected
                         ? 'bg-emerald-600 text-white shadow-xs'
@@ -1911,6 +2362,25 @@ export const QuranView: React.FC<QuranViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Modal Pencarian & Lompat Nomor Ayat / Poin Kajian */}
+      <AyahJumpModal
+        isOpen={showAyahJumpModal}
+        onClose={() => setShowAyahJumpModal(false)}
+        selectedSurah={selectedSurah}
+        onJumpToAyah={(ayahNum) => handleJumpToAyah(ayahNum)}
+        currentActiveAyah={currentPlayingAyah || 1}
+      />
+
+      {/* Modal Pengulangan Membaca Al-Qur'an (1x, 2x, Custom, Terusan per Surat / Ayat) */}
+      <QuranRepeatModal
+        isOpen={showRepeatModal}
+        onClose={() => setShowRepeatModal(false)}
+        activeSurah={selectedSurah}
+        currentPlayingAyah={currentPlayingAyah}
+        config={repeatConfig}
+        onApplyConfig={handleApplyRepeatConfig}
+      />
     </div>
   );
 };

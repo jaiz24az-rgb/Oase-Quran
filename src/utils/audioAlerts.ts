@@ -112,17 +112,86 @@ class AudioReminderManager {
     }
   }
 
-  public async playFullAdzan(audioUrl = '/audio/adzan.mp3'): Promise<void> {
+  private fadeInInterval: number | null = null;
+
+  public readonly adzanPresets = [
+    {
+      id: 'lembut',
+      label: 'Adzan Lembut & Syahdu (Default)',
+      url: '/audio/adzan.mp3',
+      fallbackUrl: 'https://www.islamcan.com/audio/adhan/azan2.mp3',
+    },
+    {
+      id: 'madinah',
+      label: 'Adzan Masjid Nabawi (Madinah)',
+      url: 'https://cdn.aladhan.com/audio/adhans/a2.mp3',
+      fallbackUrl: '/audio/adzan.mp3',
+    },
+    {
+      id: 'makkah',
+      label: 'Adzan Masjidil Haram (Makkah)',
+      url: 'https://cdn.aladhan.com/audio/adhans/a1.mp3',
+      fallbackUrl: '/audio/adzan.mp3',
+    },
+  ] as const;
+
+  public getSelectedAdzanPresetId(): string {
+    try {
+      return localStorage.getItem('tarjih_adzan_preset') || 'lembut';
+    } catch {
+      return 'lembut';
+    }
+  }
+
+  public setSelectedAdzanPresetId(presetId: string): void {
+    try {
+      localStorage.setItem('tarjih_adzan_preset', presetId);
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  private applyGentleFadeIn(audio: HTMLAudioElement, targetVolume = 0.65): void {
+    if (this.fadeInInterval) {
+      window.clearInterval(this.fadeInInterval);
+      this.fadeInInterval = null;
+    }
+    audio.volume = 0.15;
+    const step = (targetVolume - 0.15) / 20;
+    this.fadeInInterval = window.setInterval(() => {
+      if (!this.currentAudioElement || this.currentAudioElement !== audio || audio.paused) {
+        if (this.fadeInInterval) {
+          window.clearInterval(this.fadeInInterval);
+          this.fadeInInterval = null;
+        }
+        return;
+      }
+      if (audio.volume + step >= targetVolume) {
+        audio.volume = targetVolume;
+        if (this.fadeInInterval) {
+          window.clearInterval(this.fadeInInterval);
+          this.fadeInInterval = null;
+        }
+      } else {
+        audio.volume = Math.min(targetVolume, audio.volume + step);
+      }
+    }, 150);
+  }
+
+  public async playFullAdzan(customUrl?: string): Promise<void> {
+    const presetId = this.getSelectedAdzanPresetId();
+    const preset = this.adzanPresets.find((p) => p.id === presetId) || this.adzanPresets[0];
+    const audioUrl = customUrl || preset.url;
+
     try {
       this.stopAudio();
       const audio = new Audio(audioUrl);
       this.currentAudioElement = audio;
-      audio.volume = 0.95;
+      this.applyGentleFadeIn(audio, 0.65);
 
       audio.onerror = () => {
-        // Fallback to secondary high-reliability CDN if local fails
-        if (audioUrl !== 'https://download.tvquran.com/download/TvQuran.com__Athan/TvQuran.com__01.athan.mp3') {
-          this.playFullAdzan('https://download.tvquran.com/download/TvQuran.com__Athan/TvQuran.com__01.athan.mp3');
+        if (audioUrl !== preset.fallbackUrl) {
+          this.playFullAdzan(preset.fallbackUrl);
         } else {
           this.playSynthesizedAdzanTakbir();
         }
@@ -130,11 +199,10 @@ class AudioReminderManager {
 
       await audio.play();
     } catch {
-      // Fallback to secondary CDN or Web Audio synthesizer
       try {
-        const fallbackAudio = new Audio('https://download.tvquran.com/download/TvQuran.com__Athan/TvQuran.com__01.athan.mp3');
+        const fallbackAudio = new Audio(preset.fallbackUrl);
         this.currentAudioElement = fallbackAudio;
-        fallbackAudio.volume = 0.95;
+        this.applyGentleFadeIn(fallbackAudio, 0.65);
         await fallbackAudio.play();
       } catch {
         this.playSynthesizedAdzanTakbir();
@@ -143,6 +211,10 @@ class AudioReminderManager {
   }
 
   public stopAudio(): void {
+    if (this.fadeInInterval) {
+      window.clearInterval(this.fadeInInterval);
+      this.fadeInInterval = null;
+    }
     if (this.currentAudioElement) {
       this.currentAudioElement.pause();
       this.currentAudioElement.currentTime = 0;

@@ -23,6 +23,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   const [localSettings, setLocalSettings] = useState<TarjihSettings>(settings);
   const [isPlayingTest, setIsPlayingTest] = useState(false);
+  const [selectedAdzanPreset, setSelectedAdzanPreset] = useState<string>(() =>
+    audioReminder.getSelectedAdzanPresetId()
+  );
   const [syncOffset, setSyncOffset] = useState<number>(() => {
     try {
       const saved = localStorage.getItem('tarjih_audio_sync_offset_ms');
@@ -155,7 +158,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           <div className="grid grid-cols-2 gap-2">
             {[
-              { id: 'adzan', label: 'Adzan Penuh' },
+              { id: 'adzan', label: 'Adzan Penuh (Lembut)' },
               { id: 'takbir', label: 'Synthesized Takbir (Offline)' },
               { id: 'chime', label: 'Nada Syahdu (Chime)' },
               { id: 'silent', label: 'Senyap (Hanya Teks)' },
@@ -173,6 +176,46 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </button>
             ))}
           </div>
+
+          {localSettings.soundType === 'adzan' && (
+            <div className="mt-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  Pilih Muadzin / Nada Adzan:
+                </span>
+                <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-medium">
+                  Volume halus (fade-in)
+                </span>
+              </div>
+              <div className="space-y-1.5">
+                {audioReminder.adzanPresets.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedAdzanPreset(preset.id);
+                      audioReminder.setSelectedAdzanPresetId(preset.id);
+                      if (isPlayingTest) {
+                        audioReminder.playFullAdzan(preset.url);
+                      }
+                    }}
+                    className={`w-full px-3 py-2 rounded-lg border text-xs text-left transition-all cursor-pointer flex items-center justify-between ${
+                      selectedAdzanPreset === preset.id
+                        ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 font-bold'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100'
+                    }`}
+                  >
+                    <span>{preset.label}</span>
+                    {selectedAdzanPreset === preset.id && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-600 text-white font-semibold">
+                        Aktif
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Kalibrasi Sinkronisasi Sorotan Teks & Audio */}
