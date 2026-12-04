@@ -74,34 +74,58 @@ export const QuranMemorizeSHQView: React.FC<QuranMemorizeSHQViewProps> = ({
   onNavigateToQuran,
   onClose,
 }) => {
-  // 1. User Plan State
+  // 1. User Plan State (safely validated against malformed/null localStorage data)
   const [plan, setPlan] = useState<SHQPlan>(() => {
-    try {
-      const saved = localStorage.getItem('oase_shq_plan');
-      if (saved) return JSON.parse(saved);
-    } catch {
-      // ignore
-    }
-    return {
+    const today = new Date().toISOString().split('T')[0];
+    const defaultPlan: SHQPlan = {
       targetSurahNumber: initialSurahNumber || 78,
       startAyah: 1,
       dailyAyahTarget: 3,
       dailyMinutesTarget: 30,
       pace: 'sedang',
-      startDate: new Date().toISOString().split('T')[0],
+      startDate: today,
     };
+    try {
+      const saved = localStorage.getItem('oase_shq_plan');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          const targetNum = Number(parsed.targetSurahNumber);
+          const validTarget = SURAH_LIST.some((s) => s.number === targetNum) ? targetNum : defaultPlan.targetSurahNumber;
+          const dailyAyah = Number(parsed.dailyAyahTarget);
+          const dailyMins = Number(parsed.dailyMinutesTarget);
+          const startAyah = Number(parsed.startAyah);
+          const validPace = parsed.pace === 'santai' || parsed.pace === 'sedang' || parsed.pace === 'cepat'
+            ? parsed.pace
+            : 'sedang';
+          return {
+            targetSurahNumber: validTarget,
+            startAyah: Number.isFinite(startAyah) && startAyah >= 1 ? Math.floor(startAyah) : 1,
+            dailyAyahTarget: Number.isFinite(dailyAyah) && dailyAyah >= 1 ? Math.floor(dailyAyah) : 3,
+            dailyMinutesTarget: Number.isFinite(dailyMins) && dailyMins >= 5 ? Math.floor(dailyMins) : 30,
+            pace: validPace,
+            startDate: typeof parsed.startDate === 'string' && parsed.startDate ? parsed.startDate : today,
+          };
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return defaultPlan;
   });
 
   // Current selected surah for active session
   const [selectedSurah, setSelectedSurah] = useState<QuranSurah>(() => {
     return (
-      SURAH_LIST.find((s) => s.number === plan.targetSurahNumber) ||
+      SURAH_LIST.find((s) => s.number === plan?.targetSurahNumber) ||
+      SURAH_LIST.find((s) => s.number === (initialSurahNumber || 78)) ||
       SURAH_LIST.find((s) => s.number === 78) ||
       SURAH_LIST[0]
     );
   });
 
   const [verses, setVerses] = useState<QuranAyah[]>([]);
+  const [loadedSurahNumber, setLoadedSurahNumber] = useState<number | null>(null);
   const [isLoadingVerses, setIsLoadingVerses] = useState<boolean>(true);
 
   // Active view tab: 'session' (Sesi Terpandu) | 'retention' (Jam Retensi) | 'grid' (Grid 90 Hari) | 'plan' (Rencana) | 'guide' (Metode)
@@ -126,6 +150,20 @@ export const QuranMemorizeSHQView: React.FC<QuranMemorizeSHQViewProps> = ({
   const [surahWordTimings, setSurahWordTimings] = useState<Record<number, WordTimingSegment[]>>({});
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const rafRef = useRef<number | null>(null);
+  const repeatCountRef = useRef<number>(0);
+  const repeatTargetRef = useRef<number>(5);
+  const isMountedRef = useRef<boolean>(true);
+
+  useEffect(() => {
+    repeatTargetRef.current = repeatTarget;
+  }, [repeatTarget]);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   // Active Recall States
   const [recallMode, setRecallMode] = useState<'blanking' | 'blind'>('blanking');
@@ -134,14 +172,28 @@ export const QuranMemorizeSHQView: React.FC<QuranMemorizeSHQViewProps> = ({
 
   // Retention (Spaced Repetition) Database
   const [retentionItems, setRetentionItems] = useState<RetentionItem[]>(() => {
+    const today = new Date().toISOString().split('T')[0];
     try {
       const saved = localStorage.getItem('oase_shq_retention');
-      if (saved) return JSON.parse(saved);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          return parsed.filter(
+            (item): item is RetentionItem =>
+              Boolean(item) &&
+              typeof item === 'object' &&
+              typeof item.id === 'string' &&
+              typeof item.surahNumber === 'number' &&
+              typeof item.ayahNumber === 'number' &&
+              typeof item.stage === 'number' &&
+              typeof item.nextReviewDate === 'string'
+          );
+        }
+      }
     } catch {
       // ignore
     }
-    // Default initial mock items to show the system immediately
-    const today = new Date().toISOString().split('T')[0];
+    // Default initial items to show the system immediately
     return [
       {
         id: 'surah-78-ayah-1',
@@ -170,13 +222,19 @@ export const QuranMemorizeSHQView: React.FC<QuranMemorizeSHQViewProps> = ({
 
   // History & Habit Tracker (90 Days)
   const [completedDays, setCompletedDays] = useState<string[]>(() => {
+    const today = new Date().toISOString().split('T')[0];
     try {
       const saved = localStorage.getItem('oase_shq_history');
-      if (saved) return JSON.parse(saved);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          const validDays = parsed.filter((d): d is string => typeof d === 'string' && d.length > 0);
+          return validDays;
+        }
+      }
     } catch {
       // ignore
     }
-    const today = new Date().toISOString().split('T')[0];
     return [today];
   });
 
@@ -209,43 +267,84 @@ export const QuranMemorizeSHQView: React.FC<QuranMemorizeSHQViewProps> = ({
   useEffect(() => {
     let isMounted = true;
     setIsLoadingVerses(true);
+    setLoadedSurahNumber(null);
+
+    const normalizeVerses = (raw: unknown): QuranAyah[] => {
+      if (!Array.isArray(raw)) return [];
+      return raw
+        .filter((v): v is QuranAyah => Boolean(v) && typeof v === 'object')
+        .map((v, idx) => ({
+          number: typeof v.number === 'number' ? v.number : idx + 1,
+          numberInSurah: typeof v.numberInSurah === 'number' ? v.numberInSurah : idx + 1,
+          text: typeof v.text === 'string' ? v.text : '',
+          translation: typeof v.translation === 'string' ? v.translation : '',
+          transliteration: typeof v.transliteration === 'string' ? v.transliteration : undefined,
+          audioUrl: typeof v.audioUrl === 'string' ? v.audioUrl : undefined,
+        }));
+    };
 
     fetchSurahVerses(selectedSurah.number)
       .then((data) => {
         if (isMounted) {
-          setVerses(data);
+          const safeVerses = normalizeVerses(data);
+          setVerses(safeVerses);
+          setLoadedSurahNumber(selectedSurah.number);
+          setCurrentAyahIndex((prev) =>
+            safeVerses.length > 0 ? Math.max(0, Math.min(prev, safeVerses.length - 1)) : 0
+          );
           setIsLoadingVerses(false);
         }
       })
       .catch(() => {
         if (isMounted) {
-          setVerses(LOCAL_SURAHS_MAP[selectedSurah.number] || []);
+          const fallback = normalizeVerses(LOCAL_SURAHS_MAP[selectedSurah.number] || []);
+          setVerses(fallback);
+          setLoadedSurahNumber(selectedSurah.number);
+          setCurrentAyahIndex((prev) =>
+            fallback.length > 0 ? Math.max(0, Math.min(prev, fallback.length - 1)) : 0
+          );
           setIsLoadingVerses(false);
         }
       });
 
-    getSurahWordTimings(selectedSurah.number).then((timings) => {
-      if (isMounted) {
-        setSurahWordTimings(timings);
-      }
-    });
+    getSurahWordTimings(selectedSurah.number)
+      .then((timings) => {
+        if (isMounted && timings && typeof timings === 'object') {
+          setSurahWordTimings(timings);
+        }
+      })
+      .catch(() => {
+        if (isMounted) {
+          setSurahWordTimings({});
+        }
+      });
 
     return () => {
       isMounted = false;
     };
-  }, [selectedSurah]);
+  }, [selectedSurah.number]);
 
-  // Current active verse being memorized
-  const activeVerse: QuranAyah | undefined = verses[currentAyahIndex];
+  // Current active verse being memorized (guaranteed to belong to selectedSurah)
+  const safeVerses = loadedSurahNumber === selectedSurah.number ? verses : [];
+  const clampedAyahIndex =
+    safeVerses.length > 0 ? Math.max(0, Math.min(currentAyahIndex, safeVerses.length - 1)) : 0;
+  const activeVerse: QuranAyah | undefined = safeVerses[clampedAyahIndex];
+  const activeVerseText = typeof activeVerse?.text === 'string' ? activeVerse.text : '';
+  const activeVerseWords = useMemo(
+    () => activeVerseText.split(/\s+/).filter(Boolean),
+    [activeVerseText]
+  );
 
   // Retention items due today
   const todayStr = new Date().toISOString().split('T')[0];
   const dueItems = useMemo(() => {
-    return retentionItems.filter((item) => item.nextReviewDate <= todayStr && item.stage < 5);
+    if (!Array.isArray(retentionItems)) return [];
+    return retentionItems.filter((item) => item && item.nextReviewDate <= todayStr && item.stage < 5);
   }, [retentionItems, todayStr]);
 
   const graduatedItems = useMemo(() => {
-    return retentionItems.filter((item) => item.stage >= 5);
+    if (!Array.isArray(retentionItems)) return [];
+    return retentionItems.filter((item) => item && item.stage >= 5);
   }, [retentionItems]);
 
   // Step timer runner
@@ -275,6 +374,7 @@ export const QuranMemorizeSHQView: React.FC<QuranMemorizeSHQViewProps> = ({
     setCurrentAyahIndex(0);
     setStepTimerSeconds(0);
     setIsTimerRunning(true);
+    repeatCountRef.current = 0;
     setCurrentRepeatCount(0);
     setRevealedWords(new Set());
     setIsBlindRevealed(false);
@@ -301,21 +401,65 @@ export const QuranMemorizeSHQView: React.FC<QuranMemorizeSHQViewProps> = ({
     rafRef.current = requestAnimationFrame(tick);
   };
 
+  const cleanupAudio = () => {
+    if (rafRef.current) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.ontimeupdate = null;
+      audioRef.current.onended = null;
+      audioRef.current.onerror = null;
+      audioRef.current = null;
+    }
+  };
+
   const handlePlayAudio = () => {
     if (!activeVerse) return;
 
     if (!audioRef.current) {
-      const audioUrl =
-        activeVerse.audioUrl ||
-        `https://everyayah.com/data/Alafasy_128kbps/${String(selectedSurah.number).padStart(3, '0')}${String(activeVerse.numberInSurah).padStart(3, '0')}.mp3`;
-      const audio = new Audio(audioUrl);
+      const sPad = String(selectedSurah.number).padStart(3, '0');
+      const aPad = String(activeVerse.numberInSurah || 1).padStart(3, '0');
+      const candidates = Array.from(
+        new Set(
+          [
+            activeVerse.audioUrl,
+            `https://everyayah.com/data/Alafasy_128kbps/${sPad}${aPad}.mp3`,
+            `https://verses.quran.com/Alafasy/mp3/${sPad}${aPad}.mp3`,
+          ].filter((u): u is string => typeof u === 'string' && u.length > 0)
+        )
+      );
+      let candidateIdx = 0;
+
+      const audio = new Audio(candidates[0]);
       audioRef.current = audio;
 
       audio.ontimeupdate = () => {
+        if (!isMountedRef.current || audioRef.current !== audio) return;
         const cur = audio.currentTime;
         const dur = !isNaN(audio.duration) && audio.duration > 0 ? audio.duration : 0;
         const pct = dur > 0 ? (cur / dur) * 100 : 0;
         setAudioProgress({ currentTime: cur, duration: dur, progressPercent: pct });
+      };
+
+      audio.onerror = () => {
+        if (!isMountedRef.current || audioRef.current !== audio) return;
+        candidateIdx += 1;
+        if (candidateIdx < candidates.length) {
+          audio.src = candidates[candidateIdx];
+          audio.load();
+          audio.play().then(() => {
+            if (isMountedRef.current && audioRef.current === audio) {
+              setIsPlayingAudio(true);
+              startRafTicker(audio);
+            }
+          }).catch(() => {
+            if (isMountedRef.current) setIsPlayingAudio(false);
+          });
+        } else {
+          setIsPlayingAudio(false);
+        }
       };
 
       audio.onended = () => {
@@ -323,23 +467,24 @@ export const QuranMemorizeSHQView: React.FC<QuranMemorizeSHQViewProps> = ({
           cancelAnimationFrame(rafRef.current);
           rafRef.current = null;
         }
-        setCurrentRepeatCount((prev) => {
-          const next = prev + 1;
-          if (next < repeatTarget) {
-            // Loop again
-            if (audioRef.current) {
-              audioRef.current.currentTime = 0;
-              audioRef.current.play().then(() => {
-                if (audioRef.current) startRafTicker(audioRef.current);
-              }).catch(() => {});
+        if (!isMountedRef.current || audioRef.current !== audio) return;
+        const nextCount = repeatCountRef.current + 1;
+        repeatCountRef.current = nextCount;
+        setCurrentRepeatCount(nextCount);
+
+        if (nextCount < repeatTargetRef.current) {
+          audio.currentTime = 0;
+          audio.play().then(() => {
+            if (isMountedRef.current && audioRef.current === audio) {
+              startRafTicker(audio);
             }
-            return next;
-          } else {
-            setIsPlayingAudio(false);
-            setAudioProgress({ currentTime: 0, duration: 0, progressPercent: 0 });
-            return next;
-          }
-        });
+          }).catch(() => {
+            if (isMountedRef.current) setIsPlayingAudio(false);
+          });
+        } else {
+          setIsPlayingAudio(false);
+          setAudioProgress({ currentTime: 0, duration: 0, progressPercent: 0 });
+        }
       };
     }
 
@@ -352,29 +497,25 @@ export const QuranMemorizeSHQView: React.FC<QuranMemorizeSHQViewProps> = ({
       }
     } else {
       audioRef.current.play().then(() => {
-        setIsPlayingAudio(true);
-        if (audioRef.current) startRafTicker(audioRef.current);
+        if (isMountedRef.current) {
+          setIsPlayingAudio(true);
+          if (audioRef.current) startRafTicker(audioRef.current);
+        }
       }).catch(() => {
-        setIsPlayingAudio(false);
+        if (isMountedRef.current) setIsPlayingAudio(false);
       });
     }
   };
 
-  // Stop audio on unmount or ayah change
+  // Stop audio on ayah, step, or surah change and release on unmount
   useEffect(() => {
+    cleanupAudio();
+    setIsPlayingAudio(false);
+    setAudioProgress({ currentTime: 0, duration: 0, progressPercent: 0 });
     return () => {
-      if (rafRef.current) {
-        cancelAnimationFrame(rafRef.current);
-        rafRef.current = null;
-      }
-      if (audioRef.current) {
-        audioRef.current.pause();
-        audioRef.current = null;
-      }
-      setIsPlayingAudio(false);
-      setAudioProgress({ currentTime: 0, duration: 0, progressPercent: 0 });
+      cleanupAudio();
     };
-  }, [currentAyahIndex, currentStep]);
+  }, [currentAyahIndex, currentStep, selectedSurah.number]);
 
   // Step 4 Check-in Rating Handler
   const handleCheckinRating = (rating: 'mutqin' | 'ragu' | 'ulang') => {
@@ -426,10 +567,11 @@ export const QuranMemorizeSHQView: React.FC<QuranMemorizeSHQViewProps> = ({
     });
 
     // Move to next ayah in daily target or complete session
-    if (currentAyahIndex + 1 < plan.dailyAyahTarget && currentAyahIndex + 1 < verses.length) {
-      setCurrentAyahIndex((prev) => prev + 1);
+    if (clampedAyahIndex + 1 < plan.dailyAyahTarget && clampedAyahIndex + 1 < safeVerses.length) {
+      setCurrentAyahIndex(clampedAyahIndex + 1);
       setCurrentStep('map');
       setStepTimerSeconds(0);
+      repeatCountRef.current = 0;
       setCurrentRepeatCount(0);
       setRevealedWords(new Set());
       setIsBlindRevealed(false);
@@ -442,12 +584,16 @@ export const QuranMemorizeSHQView: React.FC<QuranMemorizeSHQViewProps> = ({
         setCompletedDays((prev) => [...prev, todayFormatted]);
       }
 
-      // Celebratory confetti!
-      confetti({
-        particleCount: 100,
-        spread: 70,
-        origin: { y: 0.6 },
-      });
+      // Celebratory confetti (guarded for restricted WebViews)
+      try {
+        confetti({
+          particleCount: 100,
+          spread: 70,
+          origin: { y: 0.6 },
+        });
+      } catch {
+        // ignore confetti error
+      }
     }
   };
 
@@ -455,17 +601,24 @@ export const QuranMemorizeSHQView: React.FC<QuranMemorizeSHQViewProps> = ({
   const handleReviewDueItem = (item: RetentionItem) => {
     const surah = SURAH_LIST.find((s) => s.number === item.surahNumber);
     if (surah) {
+      const targetIdx = Math.max(0, (item.ayahNumber || 1) - 1);
       setSelectedSurah(surah);
-      setCurrentAyahIndex(item.ayahNumber - 1);
+      setCurrentAyahIndex(targetIdx);
       setIsSessionActive(true);
       setCurrentStep('recall'); // Jump straight to active recall
       setActiveTab('session');
+      setStepTimerSeconds(0);
+      setIsTimerRunning(true);
+      repeatCountRef.current = 0;
+      setCurrentRepeatCount(0);
+      setRevealedWords(new Set());
+      setIsBlindRevealed(false);
     }
   };
 
   // Estimated Khatam Calculation
   const estimatedKhatamInfo = useMemo(() => {
-    const totalAyahsInTarget = selectedSurah.numberOfAyahs;
+    const totalAyahsInTarget = selectedSurah.numberOfAyahs || 1;
     const remainingAyahs = Math.max(0, totalAyahsInTarget - graduatedItems.length);
     const daysNeeded = Math.ceil(remainingAyahs / (plan.dailyAyahTarget || 3));
 
@@ -693,6 +846,37 @@ export const QuranMemorizeSHQView: React.FC<QuranMemorizeSHQViewProps> = ({
             </div>
           )}
 
+          {/* If Session ACTIVE but verses are still loading or unavailable */}
+          {isSessionActive && !activeVerse && (
+            <div className="bg-white dark:bg-slate-800 rounded-3xl p-8 border border-slate-200 dark:border-slate-700 shadow-sm text-center space-y-4">
+              {isLoadingVerses || loadedSurahNumber !== selectedSurah.number ? (
+                <>
+                  <div className="w-8 h-8 border-4 border-emerald-600 border-t-transparent rounded-full animate-spin mx-auto" />
+                  <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+                    Memuat ayat Surah {selectedSurah.englishName}...
+                  </p>
+                </>
+              ) : (
+                <>
+                  <AlertCircle className="w-10 h-10 text-amber-500 mx-auto" />
+                  <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300">
+                    Data ayat untuk Surah {selectedSurah.englishName} belum tersedia saat ini.
+                  </p>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setIsSessionActive(false);
+                  setIsTimerRunning(false);
+                }}
+                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer transition-colors"
+              >
+                Kembali ke Ringkasan Sesi
+              </button>
+            </div>
+          )}
+
           {/* If Session ACTIVE: The 4-Step Guided Experience */}
           {isSessionActive && activeVerse && (
             <div className="bg-white dark:bg-slate-800 rounded-3xl p-5 sm:p-8 border border-slate-200 dark:border-slate-700 shadow-xl space-y-6">
@@ -700,7 +884,7 @@ export const QuranMemorizeSHQView: React.FC<QuranMemorizeSHQViewProps> = ({
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-700 pb-4">
                 <div className="flex items-center gap-2">
                   <span className="w-8 h-8 rounded-xl bg-emerald-600 text-white font-black text-xs flex items-center justify-center">
-                    {currentAyahIndex + 1}/{plan.dailyAyahTarget}
+                    {clampedAyahIndex + 1}/{plan.dailyAyahTarget}
                   </span>
                   <div>
                     <h3 className="font-bold text-slate-800 dark:text-slate-100 text-sm">
@@ -838,7 +1022,7 @@ export const QuranMemorizeSHQView: React.FC<QuranMemorizeSHQViewProps> = ({
 
                     <div className="py-2">
                       <SynchronizedArabicText
-                        text={activeVerse.text}
+                        text={activeVerseText}
                         isPlaying={isPlayingAudio}
                         progressPercent={audioProgress.progressPercent}
                         currentTime={audioProgress.currentTime}
@@ -860,6 +1044,8 @@ export const QuranMemorizeSHQView: React.FC<QuranMemorizeSHQViewProps> = ({
                             key={num}
                             onClick={() => {
                               setRepeatTarget(num);
+                              repeatTargetRef.current = num;
+                              repeatCountRef.current = 0;
                               setCurrentRepeatCount(0);
                             }}
                             className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
@@ -887,7 +1073,10 @@ export const QuranMemorizeSHQView: React.FC<QuranMemorizeSHQViewProps> = ({
 
                       {/* Reset Loop */}
                       <button
-                        onClick={() => setCurrentRepeatCount(0)}
+                        onClick={() => {
+                          repeatCountRef.current = 0;
+                          setCurrentRepeatCount(0);
+                        }}
                         className="p-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 transition-all"
                         title="Ulangi dari putaran 0"
                       >
@@ -965,7 +1154,7 @@ export const QuranMemorizeSHQView: React.FC<QuranMemorizeSHQViewProps> = ({
                         dir="rtl"
                         className="font-indonesia text-2xl sm:text-3xl text-slate-900 dark:text-white leading-[2.4] flex flex-wrap justify-center gap-2"
                       >
-                        {activeVerse.text.split(' ').map((word, wIdx) => {
+                        {activeVerseWords.map((word, wIdx) => {
                           const isHiddenByDefault = wIdx % 2 === 1; // hide every alternate word
                           const isShown = !isHiddenByDefault || revealedWords.has(wIdx);
 
@@ -994,7 +1183,7 @@ export const QuranMemorizeSHQView: React.FC<QuranMemorizeSHQViewProps> = ({
                         <button
                           onClick={() => {
                             // Reveal all words
-                            const allIdx = new Set(activeVerse.text.split(' ').map((_, i) => i));
+                            const allIdx = new Set(activeVerseWords.map((_, i) => i));
                             setRevealedWords(allIdx);
                           }}
                           className="px-3 py-1.5 rounded-xl bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold"
@@ -1297,14 +1486,14 @@ export const QuranMemorizeSHQView: React.FC<QuranMemorizeSHQViewProps> = ({
                 Pencapaian Surah {selectedSurah.englishName}:
               </span>
               <span className="font-mono text-emerald-600 dark:text-emerald-400 font-bold">
-                {graduatedItems.length} dari {selectedSurah.numberOfAyahs} Ayat ({Math.round((graduatedItems.length / selectedSurah.numberOfAyahs) * 100)}%)
+                {graduatedItems.length} dari {selectedSurah.numberOfAyahs} Ayat ({Math.round((graduatedItems.length / (selectedSurah.numberOfAyahs || 1)) * 100)}%)
               </span>
             </div>
             <div className="w-full h-3 bg-slate-100 dark:bg-slate-700 rounded-full overflow-hidden">
               <div
                 className="h-full bg-gradient-to-r from-emerald-500 to-teal-400 transition-all duration-500"
                 style={{
-                  width: `${Math.min(100, (graduatedItems.length / selectedSurah.numberOfAyahs) * 100)}%`,
+                  width: `${Math.min(100, (graduatedItems.length / (selectedSurah.numberOfAyahs || 1)) * 100)}%`,
                 }}
               />
             </div>

@@ -198,9 +198,19 @@ export async function fetchSurahVerses(surahNumber: number): Promise<QuranAyah[]
     const cached = localStorage.getItem(`tarjih_quran_surah_${surahNumber}`);
     if (cached) {
       const parsed = JSON.parse(cached);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        surahVersesMemoryCache.set(surahNumber, parsed);
-        return parsed;
+      if (Array.isArray(parsed)) {
+        const validItems = parsed.filter(
+          (item: any): item is QuranAyah =>
+            Boolean(item) &&
+            typeof item === 'object' &&
+            typeof item.text === 'string' &&
+            typeof item.numberInSurah === 'number' &&
+            Number.isFinite(item.numberInSurah)
+        );
+        if (validItems.length > 0) {
+          surahVersesMemoryCache.set(surahNumber, validItems);
+          return validItems;
+        }
       }
     }
   } catch {

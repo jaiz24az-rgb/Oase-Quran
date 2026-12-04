@@ -124,7 +124,8 @@ export const SynchronizedArabicText: React.FC<SynchronizedArabicTextProps> = ({
 
   // Parse text into tokens, distinguishing words from punctuation/separators (•, *, etc.)
   const { tokens, spokenWordsCount } = useMemo(() => {
-    const rawTokens = text.trim().split(/\s+/).filter(Boolean);
+    const safeText = typeof text === 'string' ? text : '';
+    const rawTokens = safeText.trim().split(/\s+/).filter(Boolean);
     let wordIdxCounter = 0;
 
     // Temporary list to identify which are spoken words

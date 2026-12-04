@@ -11,6 +11,7 @@ import { KajianNotesView } from './KajianNotesView';
 import { AyahJumpModal } from './AyahJumpModal';
 import { QuranRepeatModal, QuranRepeatConfig, RepeatTargetType } from './QuranRepeatModal';
 import { getSurahWordTimings, WordTimingSegment } from '../utils/quranTimingService';
+import { ErrorBoundary } from './ErrorBoundary';
 
 interface QuranViewProps {
   initialSurahNumber?: number;
@@ -188,18 +189,7 @@ export const QuranView: React.FC<QuranViewProps> = ({
 
   // Repeat playback state & refs (always fresh inside audio.onended callbacks)
   const [repeatConfig, setRepeatConfig] = useState<QuranRepeatConfig>(() => {
-    try {
-      const saved = localStorage.getItem('tarjih_quran_repeat_config');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed && parsed.targetType && parsed.repeatTimes !== undefined) {
-          return parsed;
-        }
-      }
-    } catch {
-      // ignore
-    }
-    return {
+    const defaultConfig: QuranRepeatConfig = {
       targetType: 'per_ayah',
       repeatTimes: 1,
       surahNumber: initialSurahNumber || 1,
@@ -207,6 +197,53 @@ export const QuranView: React.FC<QuranViewProps> = ({
       endAyah: 7,
       playlistItems: [],
     };
+    try {
+      const saved = localStorage.getItem('tarjih_quran_repeat_config');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        const validTargets: RepeatTargetType[] = ['per_ayah', 'ayah_range', 'surah', 'playlist'];
+        if (parsed && typeof parsed === 'object' && validTargets.includes(parsed.targetType)) {
+          const validRepeatTimes =
+            parsed.repeatTimes === 'infinite' ||
+            (typeof parsed.repeatTimes === 'number' && Number.isFinite(parsed.repeatTimes) && parsed.repeatTimes >= 1)
+              ? parsed.repeatTimes
+              : 1;
+          const validPlaylist = Array.isArray(parsed.playlistItems)
+            ? parsed.playlistItems.filter(
+                (item: any) =>
+                  item &&
+                  typeof item === 'object' &&
+                  typeof item.surahNumber === 'number' &&
+                  Number.isFinite(item.surahNumber) &&
+                  typeof item.startAyah === 'number' &&
+                  Number.isFinite(item.startAyah) &&
+                  typeof item.endAyah === 'number' &&
+                  Number.isFinite(item.endAyah)
+              )
+            : [];
+          return {
+            targetType: parsed.targetType,
+            repeatTimes: validRepeatTimes,
+            surahNumber:
+              typeof parsed.surahNumber === 'number' && Number.isFinite(parsed.surahNumber)
+                ? parsed.surahNumber
+                : initialSurahNumber || 1,
+            startAyah:
+              typeof parsed.startAyah === 'number' && Number.isFinite(parsed.startAyah)
+                ? parsed.startAyah
+                : 1,
+            endAyah:
+              typeof parsed.endAyah === 'number' && Number.isFinite(parsed.endAyah)
+                ? parsed.endAyah
+                : 7,
+            playlistItems: validPlaylist,
+          };
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return defaultConfig;
   });
   const [currentRepeatIteration, setCurrentRepeatIteration] = useState<number>(1);
   const [currentPlaylistIndex, setCurrentPlaylistIndex] = useState<number>(0);
@@ -251,7 +288,11 @@ export const QuranView: React.FC<QuranViewProps> = ({
   const [audioVolume, setAudioVolume] = useState<number>(() => {
     try {
       const saved = localStorage.getItem('tarjih_quran_audio_volume');
-      return saved !== null ? Math.max(0, Math.min(100, parseInt(saved, 10))) : 100;
+      if (saved !== null) {
+        const parsed = parseInt(saved, 10);
+        return Number.isFinite(parsed) ? Math.max(0, Math.min(100, parsed)) : 100;
+      }
+      return 100;
     } catch {
       return 100;
     }
@@ -332,7 +373,8 @@ export const QuranView: React.FC<QuranViewProps> = ({
   // Sync volume with active audio element
   useEffect(() => {
     if (audioRef.current) {
-      audioRef.current.volume = isAudioMuted ? 0 : audioVolume / 100;
+      const safeVol = Number.isFinite(audioVolume) ? Math.max(0, Math.min(100, audioVolume)) : 100;
+      audioRef.current.volume = isAudioMuted ? 0 : safeVol / 100;
     }
   }, [audioVolume, isAudioMuted]);
 
@@ -397,7 +439,21 @@ export const QuranView: React.FC<QuranViewProps> = ({
   const [lastRead, setLastRead] = useState<{ surahNumber: number; ayahNumber: number; surahName: string } | null>(() => {
     try {
       const saved = localStorage.getItem('tarjih_last_read_quran');
-      return saved ? JSON.parse(saved) : null;
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (
+          parsed &&
+          typeof parsed === 'object' &&
+          typeof parsed.surahNumber === 'number' &&
+          Number.isFinite(parsed.surahNumber) &&
+          typeof parsed.ayahNumber === 'number' &&
+          Number.isFinite(parsed.ayahNumber) &&
+          typeof parsed.surahName === 'string'
+        ) {
+          return parsed;
+        }
+      }
+      return null;
     } catch {
       return null;
     }
@@ -745,7 +801,8 @@ export const QuranView: React.FC<QuranViewProps> = ({
 
     audio.src = candidateUrl;
     audio.preload = 'auto';
-    audio.volume = isAudioMuted ? 0 : audioVolume / 100;
+    const safeVol = Number.isFinite(audioVolume) ? Math.max(0, Math.min(100, audioVolume)) : 100;
+    audio.volume = isAudioMuted ? 0 : safeVol / 100;
     audio.load();
 
     audio.ontimeupdate = () => {
@@ -1062,6 +1119,19 @@ export const QuranView: React.FC<QuranViewProps> = ({
     releaseWakeLock();
   };
 
+  // Stop Mushaf audio whenever switching away from Mushaf (e.g. entering SHQ/Mapping/Medis) or unmounting
+  useEffect(() => {
+    if (viewMode !== 'mushaf') {
+      stopAudio();
+    }
+  }, [viewMode]);
+
+  useEffect(() => {
+    return () => {
+      stopAudio();
+    };
+  }, []);
+
   const saveLastRead = (ayahNumber: number) => {
     const item = {
       surahNumber: selectedSurah.number,
@@ -1148,6 +1218,7 @@ export const QuranView: React.FC<QuranViewProps> = ({
         <button
           id="quran-mode-shq"
           onClick={() => {
+            stopAudio();
             setViewMode('shq');
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
@@ -1164,6 +1235,7 @@ export const QuranView: React.FC<QuranViewProps> = ({
         <button
           id="quran-mode-mapping"
           onClick={() => {
+            stopAudio();
             setViewMode('mapping');
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
@@ -1181,6 +1253,7 @@ export const QuranView: React.FC<QuranViewProps> = ({
         <button
           id="quran-mode-medis"
           onClick={() => {
+            stopAudio();
             setViewMode('medis');
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
@@ -1198,65 +1271,92 @@ export const QuranView: React.FC<QuranViewProps> = ({
 
       {/* Mode 1: Hafal Qur'an SHQ (Terpadu di Al-Qur'an Indonesia) */}
       {viewMode === 'shq' && (
-        <QuranMemorizeSHQView
-          initialSurahNumber={selectedSurah.number}
-          onNavigateToQuran={(surahNum) => {
-            const s = SURAH_LIST.find((item) => item.number === surahNum);
-            if (s) setSelectedSurah(s);
-            setViewMode('mushaf');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-          onClose={() => {
-            setViewMode('mushaf');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-        />
+        <ErrorBoundary
+          fallbackTitle="Modul Hafalan Al-Qur'an (SHQ) Mengalami Kendala"
+          fallbackDescription="Terjadi gangguan saat memuat sesi hafalan Qur'an. Anda dapat memuat ulang modul, memulihkan data hafalan yang rusak, atau kembali ke Mushaf."
+          resetStorageKeys={['oase_shq_plan', 'oase_shq_retention', 'oase_shq_history']}
+          onBack={() => setViewMode('mushaf')}
+          backLabel="Kembali ke Mushaf"
+        >
+          <QuranMemorizeSHQView
+            initialSurahNumber={selectedSurah.number}
+            onNavigateToQuran={(surahNum) => {
+              const s = SURAH_LIST.find((item) => item.number === surahNum);
+              if (s) setSelectedSurah(s);
+              setViewMode('mushaf');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onClose={() => {
+              setViewMode('mushaf');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        </ErrorBoundary>
       )}
 
       {/* Mode 2: Quran Mapping (Terpadu di Al-Qur'an Indonesia) */}
       {viewMode === 'mapping' && (
-        <QuranMappingView
-          initialSurahNumber={selectedSurah.number}
-          onNavigateToQuran={(surahNum) => {
-            const s = SURAH_LIST.find((item) => item.number === surahNum);
-            if (s) setSelectedSurah(s);
-            setViewMode('mushaf');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-        />
+        <ErrorBoundary
+          fallbackTitle="Modul Quran Mapping Mengalami Kendala"
+          onBack={() => setViewMode('mushaf')}
+          backLabel="Kembali ke Mushaf"
+        >
+          <QuranMappingView
+            initialSurahNumber={selectedSurah.number}
+            onNavigateToQuran={(surahNum) => {
+              const s = SURAH_LIST.find((item) => item.number === surahNum);
+              if (s) setSelectedSurah(s);
+              setViewMode('mushaf');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        </ErrorBoundary>
       )}
 
       {/* Mode 3: Quran Medis (Terpadu di Al-Qur'an Indonesia) */}
       {viewMode === 'medis' && (
-        <QuranMedisView
-          onNavigateToQuran={(surahNum) => {
-            const s = SURAH_LIST.find((item) => item.number === surahNum);
-            if (s) setSelectedSurah(s);
-            setViewMode('mushaf');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-          onClose={() => {
-            setViewMode('mushaf');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-        />
+        <ErrorBoundary
+          fallbackTitle="Modul Quran Medis Mengalami Kendala"
+          onBack={() => setViewMode('mushaf')}
+          backLabel="Kembali ke Mushaf"
+        >
+          <QuranMedisView
+            onNavigateToQuran={(surahNum) => {
+              const s = SURAH_LIST.find((item) => item.number === surahNum);
+              if (s) setSelectedSurah(s);
+              setViewMode('mushaf');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onClose={() => {
+              setViewMode('mushaf');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        </ErrorBoundary>
       )}
 
       {/* Mode 4: Catatan Pengajian & Audio Note Terpadu */}
       {viewMode === 'notes' && (
-        <KajianNotesView
-          initialSurahNumber={selectedSurah.number}
-          onNavigateToQuran={(surahNum, ayahNum) => {
-            const s = SURAH_LIST.find((item) => item.number === surahNum);
-            if (s) setSelectedSurah(s);
-            setViewMode('mushaf');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-          onClose={() => {
-            setViewMode('mushaf');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-        />
+        <ErrorBoundary
+          fallbackTitle="Modul Catatan Pengajian Mengalami Kendala"
+          resetStorageKeys={['tarjih_kajian_notes_v1']}
+          onBack={() => setViewMode('mushaf')}
+          backLabel="Kembali ke Mushaf"
+        >
+          <KajianNotesView
+            initialSurahNumber={selectedSurah.number}
+            onNavigateToQuran={(surahNum, ayahNum) => {
+              const s = SURAH_LIST.find((item) => item.number === surahNum);
+              if (s) setSelectedSurah(s);
+              setViewMode('mushaf');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onClose={() => {
+              setViewMode('mushaf');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        </ErrorBoundary>
       )}
 
       {/* Mode 5: Mushaf & Terjemahan */}
@@ -1314,7 +1414,10 @@ export const QuranView: React.FC<QuranViewProps> = ({
           {/* Open Quran Memorize SHQ for this Surah */}
           <button
             id="quran-toolbar-btn-shq"
-            onClick={() => setViewMode('shq')}
+            onClick={() => {
+              stopAudio();
+              setViewMode('shq');
+            }}
             className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-black shadow-sm ring-1 ring-amber-300 transition-all cursor-pointer hover:scale-102 active:scale-98"
             title="Hafalkan surah ini dengan Metode SHQ (20-45 menit sehari)"
           >

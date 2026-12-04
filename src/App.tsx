@@ -13,6 +13,7 @@ import { LocationModal } from './components/LocationModal';
 import { SettingsModal } from './components/SettingsModal';
 import { ExportPdfModal } from './components/ExportPdfModal';
 import { InstallAppModal, usePWAInstall } from './components/InstallAppModal';
+import { ErrorBoundary } from './components/ErrorBoundary';
 
 import { AppTab, LocationConfig, PrayerTimeData, TarjihPrayerItem, TarjihSettings } from './types';
 import {
@@ -42,7 +43,20 @@ export default function App() {
   const [location, setLocation] = useState<LocationConfig>(() => {
     try {
       const saved = localStorage.getItem('tarjih_location');
-      return saved ? JSON.parse(saved) : DEFAULT_LOCATION;
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (
+          parsed &&
+          typeof parsed === 'object' &&
+          typeof parsed.latitude === 'number' &&
+          Number.isFinite(parsed.latitude) &&
+          typeof parsed.longitude === 'number' &&
+          Number.isFinite(parsed.longitude)
+        ) {
+          return { ...DEFAULT_LOCATION, ...parsed };
+        }
+      }
+      return DEFAULT_LOCATION;
     } catch {
       return DEFAULT_LOCATION;
     }
@@ -52,7 +66,40 @@ export default function App() {
   const [settings, setSettings] = useState<TarjihSettings>(() => {
     try {
       const saved = localStorage.getItem('tarjih_settings');
-      return saved ? JSON.parse(saved) : DEFAULT_SETTINGS;
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === 'object') {
+          const validSounds = ['adzan', 'takbir', 'chime', 'silent'];
+          return {
+            ...DEFAULT_SETTINGS,
+            ...parsed,
+            subuhAngle:
+              typeof parsed.subuhAngle === 'number' && Number.isFinite(parsed.subuhAngle)
+                ? parsed.subuhAngle
+                : DEFAULT_SETTINGS.subuhAngle,
+            isyaAngle:
+              typeof parsed.isyaAngle === 'number' && Number.isFinite(parsed.isyaAngle)
+                ? parsed.isyaAngle
+                : DEFAULT_SETTINGS.isyaAngle,
+            asrShadowFactor:
+              typeof parsed.asrShadowFactor === 'number' && Number.isFinite(parsed.asrShadowFactor)
+                ? parsed.asrShadowFactor
+                : DEFAULT_SETTINGS.asrShadowFactor,
+            ihtiyatMinutes:
+              typeof parsed.ihtiyatMinutes === 'number' && Number.isFinite(parsed.ihtiyatMinutes)
+                ? parsed.ihtiyatMinutes
+                : DEFAULT_SETTINGS.ihtiyatMinutes,
+            soundType: validSounds.includes(parsed.soundType)
+              ? parsed.soundType
+              : DEFAULT_SETTINGS.soundType,
+            alarmEnabled: {
+              ...DEFAULT_SETTINGS.alarmEnabled,
+              ...(parsed.alarmEnabled && typeof parsed.alarmEnabled === 'object' ? parsed.alarmEnabled : {}),
+            },
+          };
+        }
+      }
+      return DEFAULT_SETTINGS;
     } catch {
       return DEFAULT_SETTINGS;
     }
@@ -319,61 +366,103 @@ export default function App() {
         )}
 
         {activeTab === 'dzikir-doa' && (
-          <DzikirDoaView onStartMemorize={handleStartMemorize} />
+          <ErrorBoundary
+            fallbackTitle="Modul Dzikir & Doa Mengalami Kendala"
+            onBack={() => setActiveTab('prayer-times')}
+            backLabel="Kembali ke Jadwal Sholat"
+          >
+            <DzikirDoaView onStartMemorize={handleStartMemorize} />
+          </ErrorBoundary>
         )}
 
         {activeTab === 'tarjih-prayers' && (
-          <TarjihPrayersView
-            onStartMemorize={handleStartMemorize}
-            initialPrayer={memorizeTargetPrayer}
-          />
+          <ErrorBoundary
+            fallbackTitle="Modul Bacaan Sholat & Hafalan Mengalami Kendala"
+            resetStorageKeys={['tarjih_mastered_prayers']}
+            onBack={() => setActiveTab('prayer-times')}
+            backLabel="Kembali ke Jadwal Sholat"
+          >
+            <TarjihPrayersView
+              onStartMemorize={handleStartMemorize}
+              initialPrayer={memorizeTargetPrayer}
+            />
+          </ErrorBoundary>
         )}
 
         {activeTab === 'memorize' && (
-          <TarjihPrayersView
-            initialMode="memorize"
-            initialPrayer={memorizeTargetPrayer}
-            onStartMemorize={handleStartMemorize}
-          />
+          <ErrorBoundary
+            fallbackTitle="Modul Hafalan Doa Mengalami Kendala"
+            resetStorageKeys={['tarjih_mastered_prayers']}
+            onBack={() => setActiveTab('prayer-times')}
+            backLabel="Kembali ke Jadwal Sholat"
+          >
+            <TarjihPrayersView
+              initialMode="memorize"
+              initialPrayer={memorizeTargetPrayer}
+              onStartMemorize={handleStartMemorize}
+            />
+          </ErrorBoundary>
         )}
 
         {(activeTab === 'quran' || activeTab === 'quran-mapping' || activeTab === 'quran-memorize-shq' || activeTab === 'quran-medis') && (
-          <QuranView
-            initialSurahNumber={
-              activeTab === 'quran-mapping' ? selectedSurahForMapping : selectedSurahForQuran
-            }
-            initialMode={
-              activeTab === 'quran-mapping'
-                ? 'mapping'
-                : activeTab === 'quran-memorize-shq'
-                ? 'shq'
-                : activeTab === 'quran-medis'
-                ? 'medis'
-                : 'mushaf'
-            }
-            onOpenQuranMapping={handleOpenQuranMapping}
-            onOpenQuranMemorize={handleOpenQuranMemorize}
-            onOpenQuranMedis={() => {
-              setActiveTab('quran-medis');
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            onOpenQuranNotes={handleOpenQuranNotes}
-            isLandscapeFullscreen={isLandscapeFullscreen}
-            isFocusMode={isQuranFocusMode}
-            onToggleFocusMode={() => setIsQuranFocusMode(!isQuranFocusMode)}
-          />
+          <ErrorBoundary
+            fallbackTitle="Modul Al-Qur'an Mengalami Kendala"
+            fallbackDescription="Terjadi gangguan saat memuat modul Al-Qur'an atau Hafalan Qur'an. Anda dapat memuat ulang modul, memulihkan data tersimpan, atau kembali ke Jadwal Sholat."
+            resetStorageKeys={[
+              'oase_shq_plan',
+              'oase_shq_retention',
+              'oase_shq_history',
+              'tarjih_quran_repeat_config',
+              'tarjih_last_read_quran',
+              'tarjih_quran_audio_volume',
+            ]}
+            onBack={() => setActiveTab('prayer-times')}
+            backLabel="Kembali ke Jadwal Sholat"
+          >
+            <QuranView
+              initialSurahNumber={
+                activeTab === 'quran-mapping' ? selectedSurahForMapping : selectedSurahForQuran
+              }
+              initialMode={
+                activeTab === 'quran-mapping'
+                  ? 'mapping'
+                  : activeTab === 'quran-memorize-shq'
+                  ? 'shq'
+                  : activeTab === 'quran-medis'
+                  ? 'medis'
+                  : 'mushaf'
+              }
+              onOpenQuranMapping={handleOpenQuranMapping}
+              onOpenQuranMemorize={handleOpenQuranMemorize}
+              onOpenQuranMedis={() => {
+                setActiveTab('quran-medis');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              onOpenQuranNotes={handleOpenQuranNotes}
+              isLandscapeFullscreen={isLandscapeFullscreen}
+              isFocusMode={isQuranFocusMode}
+              onToggleFocusMode={() => setIsQuranFocusMode(!isQuranFocusMode)}
+            />
+          </ErrorBoundary>
         )}
 
         {activeTab === 'quran-notes' && (
-          <KajianNotesView
-            initialSurahNumber={selectedSurahForNotes}
-            initialAyahNumber={selectedAyahForNotes}
-            onNavigateToQuran={(surahNumber, ayahNumber) => {
-              setSelectedSurahForQuran(surahNumber);
-              setActiveTab('quran');
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-          />
+          <ErrorBoundary
+            fallbackTitle="Modul Catatan Pengajian Mengalami Kendala"
+            resetStorageKeys={['tarjih_kajian_notes_v1']}
+            onBack={() => setActiveTab('prayer-times')}
+            backLabel="Kembali ke Jadwal Sholat"
+          >
+            <KajianNotesView
+              initialSurahNumber={selectedSurahForNotes}
+              initialAyahNumber={selectedAyahForNotes}
+              onNavigateToQuran={(surahNumber, ayahNumber) => {
+                setSelectedSurahForQuran(surahNumber);
+                setActiveTab('quran');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+            />
+          </ErrorBoundary>
         )}
 
         {activeTab === 'khgt' && <KhgtCalendarView />}

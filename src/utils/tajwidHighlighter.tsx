@@ -76,10 +76,11 @@ export function renderTajwidText(
   enableTajwid: boolean = true,
   isActiveWord: boolean = false
 ): React.ReactNode {
+  const safeText = typeof text === 'string' ? text : '';
   if (!enableTajwid) {
     return (
       <span className={isActiveWord ? 'font-extrabold text-slate-950 dark:text-slate-950' : undefined}>
-        {text}
+        {safeText}
       </span>
     );
   }
@@ -95,13 +96,13 @@ export function renderTajwidText(
   const tajwidRegex = /([\u0642\u0637\u0628\u062c\u062f]\u0652)|([\u0646\u0645]\u0651)|([^\s]{0,2}\u0653)|([\u06E2ۢ])/g;
   let match: RegExpExecArray | null;
 
-  while ((match = tajwidRegex.exec(text)) !== null) {
+  while ((match = tajwidRegex.exec(safeText)) !== null) {
     const matchStart = match.index;
     const matchLength = match[0].length;
 
     // Normal text before match
     if (matchStart > currentIndex) {
-      const slice = text.slice(currentIndex, matchStart);
+      const slice = safeText.slice(currentIndex, matchStart);
       parts.push(
         isActiveWord ? (
           <span key={`plain-${currentIndex}`} className="text-slate-950 dark:text-slate-950 font-extrabold">
@@ -183,8 +184,8 @@ export function renderTajwidText(
   }
 
   // Push remaining text
-  if (currentIndex < text.length) {
-    const slice = text.slice(currentIndex);
+  if (currentIndex < safeText.length) {
+    const slice = safeText.slice(currentIndex);
     parts.push(
       isActiveWord ? (
         <span key={`plain-${currentIndex}`} className="text-slate-950 dark:text-slate-950 font-extrabold">

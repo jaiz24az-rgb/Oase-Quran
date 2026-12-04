@@ -34,7 +34,7 @@ export type MemorizeMode = 'flashcard' | 'blanking' | 'reorder';
 
 export const MemorizeView: React.FC<MemorizeViewProps> = ({ initialPrayer, onClose }) => {
   const [selectedPrayer, setSelectedPrayer] = useState<TarjihPrayerItem>(
-    initialPrayer || TARJIH_PRAYERS_DATA[2] // Default to Doa Iftitah
+    initialPrayer || TARJIH_PRAYERS_DATA[2] || TARJIH_PRAYERS_DATA[0] // Default to Doa Iftitah
   );
   const [activeMode, setActiveMode] = useState<MemorizeMode>('flashcard');
   const [searchQuery, setSearchQuery] = useState('');
@@ -116,7 +116,13 @@ export const MemorizeView: React.FC<MemorizeViewProps> = ({ initialPrayer, onClo
   const [masteredIds, setMasteredIds] = useState<string[]>(() => {
     try {
       const saved = localStorage.getItem('tarjih_mastered_prayers');
-      return saved ? JSON.parse(saved) : [];
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          return parsed.filter((id): id is string => typeof id === 'string');
+        }
+      }
+      return [];
     } catch {
       return [];
     }
@@ -195,7 +201,7 @@ export const MemorizeView: React.FC<MemorizeViewProps> = ({ initialPrayer, onClo
 
   // Handle reorder setup
   const resetReorderQuiz = (prayer: TarjihPrayerItem) => {
-    const rawWords = prayer.arabic
+    const rawWords = (prayer?.arabic || '')
       .replace(/[•،]/g, '')
       .split(/\s+/)
       .filter((w) => w.trim().length > 0);
@@ -242,7 +248,7 @@ export const MemorizeView: React.FC<MemorizeViewProps> = ({ initialPrayer, onClo
     setShuffledWords(nextShuffled);
 
     // Check completion
-    const rawWords = selectedPrayer.arabic
+    const rawWords = (selectedPrayer?.arabic || '')
       .replace(/[•،]/g, '')
       .split(/\s+/)
       .filter((w) => w.trim().length > 0);
@@ -267,7 +273,7 @@ export const MemorizeView: React.FC<MemorizeViewProps> = ({ initialPrayer, onClo
   };
 
   // Split words for blanking test
-  const wordsForBlanking = selectedPrayer.arabic.split(/\s+/);
+  const wordsForBlanking = (selectedPrayer?.arabic || '').split(/\s+/).filter(Boolean);
 
   const shouldHideWord = (index: number): boolean => {
     if (blankLevel === 0) return false;
